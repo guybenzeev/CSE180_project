@@ -38,16 +38,33 @@ def foreground_band(depth):
     return valid
 
 
+def depth_pixels(depth):
+    if depth.encoding != "32FC1":
+        raise ValueError(f"expected 32FC1 depth, received {depth.encoding}")
+    return np.ndarray((depth.height, depth.width), dtype=">f4" if depth.is_bigendian else "<f4",
+                      buffer=bytes(depth.data), strides=(depth.step, 4))
+
+
+def central_crop(box, pixels):
+    u, v = box.center.position.x, box.center.position.y
+    height, width = pixels.shape
+    l, r = max(0., u - box.size_x/2), min(width, u + box.size_x/2)
+    t, b = max(0., v - box.size_y/2), min(height, v + box.size_y/2)
+    if r <= l or b <= t:
+        return None
+    trim_x, trim_y = (r - l)/4, (b - t)/4
+    left, right = math.floor(l + trim_x), math.ceil(r - trim_x)
+    top, bottom = math.floor(t + trim_y), math.ceil(b - trim_y)
+    return pixels[top:bottom, left:right], left, top
+
+
 def estimates(path):
     with np.load(path) as capture:
         camera, depth, detections, pose = (
             deserialize_message(capture[key].tobytes(), message) for key, message in
             (("camera", CameraInfo), ("depth", Image), ("detections", Detection2DArray),
              ("transform", TransformStamped)))
-    if depth.encoding != "32FC1":
-        raise ValueError(f"expected 32FC1 depth in {path}")
-    pixels = np.ndarray((depth.height, depth.width), dtype=">f4" if depth.is_bigendian else "<f4",
-                        buffer=bytes(depth.data), strides=(depth.step, 4))
+    pixels = depth_pixels(depth)
     t = pose.transform.translation
     camera_origin = np.array([t.x, t.y, t.z])
     quaternion = pose.transform.rotation
@@ -65,22 +82,18 @@ def estimates(path):
         if not any(result.hypothesis.class_id == "person" for result in item.results):
             continue
         box = item.bbox
-        u, v = box.center.position.x, box.center.position.y
-        l, r = max(0., u - box.size_x/2), min(depth.width, u + box.size_x/2)
-        t, b = max(0., v - box.size_y/2), min(depth.height, v + box.size_y/2)
-        if r <= l or b <= t:
+        crop = central_crop(box, pixels)
+        if crop is None:
             continue
-        trim_x, trim_y = (r - l)/4, (b - t)/4
-        left, right = math.floor(l + trim_x), math.ceil(r - trim_x)
-        top, bottom = math.floor(t + trim_y), math.ceil(b - trim_y)
-        region = pixels[top:bottom, left:right]
+        region, left, top = crop
+        height, width = region.shape
         mask = foreground_band(region)
         if mask is None:
             continue
         distances = region[mask]
         median = float(np.median(distances))
         row, column = np.nonzero(mask)
-        sample_u, sample_v = (left + right - 1)/2, (top + bottom - 1)/2
+        sample_u, sample_v = left + (width - 1)/2, top + (height - 1)/2
         center = map_point(project(sample_u, sample_v, median))
         cloud = project(column + left, row + top, distances)
         cloud_center = map_point(np.median(cloud, axis=1))

@@ -191,8 +191,9 @@ counts, hardcoded waypoint and Spin schedules, and return-to-start path
 apply. The new checks never inspect neighbors, recorded identities or
 ground truth. The existing `demo_optimized`, `demo_probabilistic`,
 `demo_resolved` and sequential `original` profiles retain their settings.
-Use `demo_resolved` for the demo while `demo_uncertainty` awaits a live
-comparison on another capture or population.
+`demo_uncertainty` subsequently matched 13/13 people with 13 reports in
+seed 789 and 12/12 with 14 reports in the unseen seed 2026. It is the
+live-validated demo recommendation. [Radial bias follow-up](radial_localization_bias.md)
 
 ## Reproduction
 

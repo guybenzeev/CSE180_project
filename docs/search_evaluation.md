@@ -594,11 +594,13 @@ completed 27 waypoints and 128 headings in 951.16 simulated seconds with
 13/13 matches and 17 reports (76.47% precision). The follow-up
 `demo_resolved` profile yielded 15 replay reports with the same 13 matches and
 subsequently reproduced that result live in 954.62 simulated seconds. It is
-the live-validated demo choice. In the latest recording, the optional
-`demo_uncertainty` replay kept all 13 matches and reported 13 tracks.
+the earlier live-validated fallback. `demo_uncertainty` subsequently
+reported 13/13 with 13 tracks live on seed 789 and 12/12 with 14 tracks on
+unseen seed 2026. It is the current demo choice.
 [Estimation ablations](probabilistic_estimation.md) ·
 [Systematic localization follow-up](systematic_localization.md) ·
-[Confirmation pathway ablations](confirmation_pathways.md)
+[Confirmation pathway ablations](confirmation_pathways.md) ·
+[Shared radial bias](radial_localization_bias.md)
 
 ### Final CSE180 compliance audit
 

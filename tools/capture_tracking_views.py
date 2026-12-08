@@ -48,6 +48,8 @@ def main():
     parser.add_argument("--skip-unreachable", action="store_true")
     parser.add_argument("--return-to", nargs=3, type=float, metavar=("X", "Y", "YAW"))
     parser.add_argument("--seconds", type=float, default=6.)
+    parser.add_argument("--pose-comparison", action="store_true",
+                        help="require acquisition-stamped calibration and save base-to-optical TF")
     args = parser.parse_args()
     if not (args.at_current or args.view or args.return_to) or min(args.seconds, args.approach_timeout) <= 0:
         parser.error("specify a capture or return pose and positive time limits")
@@ -58,6 +60,8 @@ def main():
     tf = Buffer(node=node)
     listener = TransformListener(tf, node, spin_thread=False)
     messages = {key: OrderedDict() for key in ("rgb", "depth", "detections")}
+    if args.pose_comparison:
+        messages["calibration"] = OrderedDict()
     info = None
 
     def cache(key, message):
@@ -69,6 +73,8 @@ def main():
     def camera_info(message):
         nonlocal info
         info = message
+        if args.pose_comparison:
+            cache("calibration", message)
 
     for key, topic, msg, qos in (
         ("rgb", "/rgbd_camera/image", Image, qos_profile_sensor_data),
@@ -106,11 +112,17 @@ def main():
                     try:
                         pose = tf.lookup_transform("map", batch.header.frame_id,
                                                    Time.from_msg(batch.header.stamp))
+                        if args.pose_comparison:
+                            base_to_camera = tf.lookup_transform(
+                                "base_link", batch.header.frame_id, Time.from_msg(batch.header.stamp))
                     except TransformException:
                         continue
                     rgb = messages["rgb"][value]
                     packed = {key: messages[key][value] for key in ("rgb", "depth", "detections")}
                     packed.update(camera=info, transform=pose)
+                    if args.pose_comparison:
+                        packed.update(camera=messages["calibration"][value],
+                                      base_to_camera=base_to_camera)
                     np.savez_compressed(directory / f"{value}.npz", **{
                         key: np.frombuffer(serialize_message(item), dtype=np.uint8)
                         for key, item in packed.items()})

@@ -1,5 +1,21 @@
 # Secondary-track suppression checkpoint
 
+## 2026-12-07 · Shared radial localization bias
+
+- Checkpointed the live-validated `demo_uncertainty` at
+  `83d1474312d37ded5ad6d5ac7c6af2c6c55c68b2`. Replayed all 14 seed-2026
+  reports and verified the three original and nine spawned truth positions.
+- The two excess tracks had outward errors around a metre over four
+  shared frames. There are no matched controls at those exact
+  acquisitions. The logged foreground-to-full median difference was
+  far too small to correct the error.
+- Replayed all 76 observation archives. The full-region median reduced
+  the latest report count but worsened aggregate counts without removing
+  the bias. The operational profile remains unchanged.
+- Verified a passive synchronized RGB-D and native Gazebo pose capture.
+  The [radial bias report](radial_localization_bias.md) includes the exact
+  witnesses, limitations, ablations and target views.
+
 ## 2026-12-07 · Remaining confirmation pathways
 
 - Checkpointed the live-validated `demo_resolved` source at

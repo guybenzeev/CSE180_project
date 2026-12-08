@@ -1,0 +1,117 @@
+{
+  "population": 12,
+  "source": "Nine verified spawned entities plus three originals, all checked against read-only Gazebo pose queries.",
+  "people": [
+    {
+      "name": "Person 1",
+      "xy_m": [
+        -5.5,
+        -12.0
+      ]
+    },
+    {
+      "name": "Person 2",
+      "xy_m": [
+        10.0,
+        20.0
+      ]
+    },
+    {
+      "name": "Person 3",
+      "xy_m": [
+        11.0,
+        -9.0
+      ]
+    },
+    {
+      "name": "cse180_test_person_2026_001",
+      "xy_m": [
+        0.125,
+        -14.185
+      ],
+      "model": "MaleVisitorOnPhone",
+      "yaw_rad": -1.13421,
+      "footprint_radius_m": 0.453512
+    },
+    {
+      "name": "cse180_test_person_2026_002",
+      "xy_m": [
+        -12.895,
+        15.485
+      ],
+      "model": "MaleVisitorOnPhone",
+      "yaw_rad": 2.48065,
+      "footprint_radius_m": 0.453512
+    },
+    {
+      "name": "cse180_test_person_2026_003",
+      "xy_m": [
+        9.215,
+        17.975
+      ],
+      "model": "casual_female",
+      "yaw_rad": 1.57724,
+      "footprint_radius_m": 0.414276
+    },
+    {
+      "name": "cse180_test_person_2026_004",
+      "xy_m": [
+        9.965,
+        -16.825
+      ],
+      "model": "MaleVisitorOnPhone",
+      "yaw_rad": -3.12567,
+      "footprint_radius_m": 0.453512
+    },
+    {
+      "name": "cse180_test_person_2026_005",
+      "xy_m": [
+        1.955,
+        -14.815
+      ],
+      "model": "MaleVisitorOnPhone",
+      "yaw_rad": -1.33681,
+      "footprint_radius_m": 0.453512
+    },
+    {
+      "name": "cse180_test_person_2026_006",
+      "xy_m": [
+        10.955,
+        22.985
+      ],
+      "model": "casual_female",
+      "yaw_rad": -3.06941,
+      "footprint_radius_m": 0.414276
+    },
+    {
+      "name": "cse180_test_person_2026_007",
+      "xy_m": [
+        0.935,
+        -0.025
+      ],
+      "model": "casual_female",
+      "yaw_rad": -1.82071,
+      "footprint_radius_m": 0.414276
+    },
+    {
+      "name": "cse180_test_person_2026_008",
+      "xy_m": [
+        -13.735,
+        10.325
+      ],
+      "model": "casual_female",
+      "yaw_rad": 3.01538,
+      "footprint_radius_m": 0.414276
+    },
+    {
+      "name": "cse180_test_person_2026_009",
+      "xy_m": [
+        -13.105,
+        -17.245
+      ],
+      "model": "casual_female",
+      "yaw_rad": 3.13943,
+      "footprint_radius_m": 0.414276
+    }
+  ]
+}

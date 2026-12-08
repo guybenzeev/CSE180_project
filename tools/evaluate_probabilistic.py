@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from statistics import median
 import subprocess
+from tempfile import TemporaryDirectory
 
 from analyze_tracking_replay import CONTROLLED
 from evaluate_run import evaluate, parse_log, truth_from_file
@@ -53,6 +54,37 @@ CONFIRMATION_TRIALS = (
     ("both_paths", "range_uncertainty", "grouped", "average"),
     ("grouped_position", "optical_depth", "none", "viewpoint_kalman"),
 )
+UNCERTAINTY_PROFILE = (
+    "--viewpoints", "resolved_lateral", "--single-view", "range",
+    "--angular-uncertainty", "grouped",
+)
+
+
+def with_full_region_median(capture, output):
+    """Change only usable measurements along their already recorded projection rays."""
+    with capture.open() as src, output.open("x") as dest:
+        for line in src:
+            if not line.startswith("obs "):
+                dest.write(line)
+                continue
+            _, stamp, *raw = line.split()
+            median_depth, selected_depth = float(raw[10]), float(raw[14])
+            if not (.3 <= median_depth <= 100.) or selected_depth <= 0.:
+                dest.write(line)
+                continue
+            scale = median_depth / selected_depth
+            camera = [float(value) for value in raw[15:18]]
+            position = [origin + (float(point) - origin) * scale
+                        for point, origin in zip(raw[:3], camera)]
+            if not 0. <= position[2] <= 2.3:
+                continue
+            raw[:3] = [str(value) for value in position]
+            raw[12:15] = [raw[8], raw[11], raw[10]]
+            # Projected box width and height, then the pixel columns of the XY Jacobian.
+            for index in (18, 19, 22, 23, 25, 26):
+                if index < len(raw):
+                    raw[index] = str(float(raw[index]) * scale)
+            dest.write(f"obs {stamp} {' '.join(raw)}\n")
 
 
 def score(output, truth):
@@ -104,6 +136,12 @@ def main():
                         help="add a 13-person seed-789 capture (repeatable)")
     parser.add_argument("--confirmation-pathways", action="store_true",
                         help="compare range and covariance changes on top of demo_resolved")
+    parser.add_argument("--recording", nargs=2, type=Path, action="append", default=[],
+                        metavar=("OBSERVATIONS", "TRUTH_JSON"))
+    parser.add_argument("--include-unlabeled", action="store_true",
+                        help="replay other archives and report counts without ground truth")
+    parser.add_argument("--radial-bias", action="store_true",
+                        help="compare demo_uncertainty, no radial shift, and full-region median")
     args = parser.parse_args()
     if args.repetitions < 1:
         parser.error("--repetitions must be positive")
@@ -119,7 +157,16 @@ def main():
     for capture in args.seed789_recording:
         _, truth = captures["pilot-seed789-optimized"]
         captures[capture.stem] = (capture, truth)
-    if args.confirmation_pathways:
+    for capture, manifest in args.recording:
+        truth = truth_from_file(manifest)
+        if not truth or len(truth) != len({tuple(person["xy_m"]) for person in truth}):
+            raise ValueError(f"expected unique positions in {manifest}")
+        captures[capture.stem] = (capture, truth)
+    if args.radial_bias:
+        variants = [(name, "uniform", [*UNCERTAINTY_PROFILE, "--surface-to-center", shift])
+                    for name, shift in (("demo_uncertainty", ".31"), ("no_surface_shift", "0"),
+                                        ("full_region_median", ".31"))]
+    elif args.confirmation_pathways:
         variants = [(name, "uniform", ["--viewpoints", "resolved_lateral",
                                       "--surface-to-center", ".31", "--estimation", estimation,
                                       "--single-view", single, "--angular-uncertainty", angular])
@@ -139,21 +186,31 @@ def main():
                     for name, weighting, viewpoints, estimation, shift in configurations]
     for label, file, points in CONTROLLED:
         captures[label] = (runs / file, [{"name": str(i), "xy_m": xy} for i, xy in enumerate(points)])
+    if args.include_unlabeled:
+        known = {capture.resolve() for capture, _ in captures.values()}
+        for capture in sorted(runs.rglob("*.observations")):
+            if capture.resolve() not in known:
+                captures[str(capture.relative_to(runs))] = (capture, None)
 
     results = {}
-    for name, (capture, truth) in captures.items():
-        results[name] = {}
-        for variant, weighting, options in variants:
-            command = [str(args.replay.resolve()), str(capture), "evidence", "5", weighting, "2",
-                       *COMMON, *options, "--benchmark"]
-            times = []
-            for _ in range(args.repetitions):
-                output = subprocess.check_output(command, text=True)
-                times.append(float(re.search(r"^Tracking milliseconds: (\S+)$",
-                                             output, re.MULTILINE)[1]))
-            metrics = score(output, truth)
-            metrics["median_tracking_ms"] = median(times)
-            results[name][variant] = metrics
+    with TemporaryDirectory(prefix="warehouse-replay-") as directory:
+        for index, (name, (capture, truth)) in enumerate(captures.items()):
+            results[name] = {}
+            for variant, weighting, options in variants:
+                source = capture
+                if variant == "full_region_median":
+                    source = Path(directory) / f"{index}.observations"
+                    with_full_region_median(capture, source)
+                command = [str(args.replay.resolve()), str(source), "evidence", "5", weighting, "2",
+                           *COMMON, *options, "--benchmark"]
+                times = []
+                for _ in range(args.repetitions):
+                    output = subprocess.check_output(command, text=True)
+                    times.append(float(re.search(r"^Tracking milliseconds: (\S+)$",
+                                                 output, re.MULTILINE)[1]))
+                metrics = score(output, truth) if truth is not None else {"summary": parse_log(output)["summary"]}
+                metrics["median_tracking_ms"] = median(times)
+                results[name][variant] = metrics
     print(json.dumps(results, indent=2))
 
 
