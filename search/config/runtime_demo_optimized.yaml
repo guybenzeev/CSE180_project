@@ -1,0 +1,11 @@
+/**:
+  ros__parameters:
+    scan_mode: stationary
+    settling_sec: 0.2
+    minimum_dwell_sec: 1.2
+    maximum_dwell_sec: 2.8
+    fresh_observation_frames: 3
+    minimum_fresh_frame_span_sec: 0.55
+    person_dwell_sec: 2.0
+    validate_map_bounds: true
+    single_view_max_projected_height_m: 3.0

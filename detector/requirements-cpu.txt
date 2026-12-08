@@ -1,0 +1,4 @@
+# Install torch and torchvision from the PyTorch CPU index first.
+numpy==1.26.4
+opencv-python==4.11.0.86
+ultralytics==8.3.187

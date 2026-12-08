@@ -1,0 +1,8 @@
+/**:
+  ros__parameters:
+    scan_mode: partial
+    settling_sec: 0.3
+    minimum_dwell_sec: 0.5
+    maximum_dwell_sec: 2.5
+    sweep_drain_sec: 0.65
+    fresh_observation_frames: 2

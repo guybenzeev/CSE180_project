@@ -1,0 +1,47 @@
+{
+  "original_assignment": {
+    "additional_count": 0,
+    "seed": 180,
+    "remove_originals": false,
+    "description": "Default unchanged two-person assignment warehouse"
+  },
+  "zero_people": {
+    "additional_count": 0,
+    "seed": 1800,
+    "remove_originals": true
+  },
+  "two_people": {
+    "additional_count": 2,
+    "seed": 1802,
+    "remove_originals": true
+  },
+  "five_people": {
+    "additional_count": 5,
+    "seed": 1805,
+    "remove_originals": true
+  },
+  "ten_people": {
+    "additional_count": 10,
+    "seed": 1810,
+    "remove_originals": true
+  },
+  "twenty_people": {
+    "additional_count": 20,
+    "seed": 1820,
+    "remove_originals": true
+  },
+  "close_group": {
+    "additional_count": 5,
+    "seed": 1860,
+    "remove_originals": true,
+    "clustered": true,
+    "cluster_radius_m": 1.4,
+    "minimum_separation_m": 0.6
+  },
+  "random_orientations": {
+    "additional_count": 10,
+    "seed": 1899,
+    "remove_originals": true,
+    "description": "Every spawn mode randomizes yaw uniformly over [-pi, pi)"
+  }
+}

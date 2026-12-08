@@ -1,0 +1,8 @@
+/.cse180-runtime/
+/build/
+/install/
+/log/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.pt

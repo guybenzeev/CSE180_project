@@ -1,0 +1,9 @@
+/**:
+  ros__parameters:
+    tracking_mode: baseline
+    merge_distance_m: 0.6
+    depth_method: median
+    max_depth_m: 100.0
+    observation_weighting: uniform
+    confirmation_count: 2
+    minimum_views: 1

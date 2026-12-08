@@ -1,0 +1,22 @@
+[
+  {
+    "radius_m": 5.8,
+    "waypoints": 39,
+    "floor_area_m2": 1279.4886,
+    "covered_area_m2": 1273.1004,
+    "coverage_pct": 99.500722,
+    "candidate_ceiling_pct": 99.707594,
+    "uncovered_area_m2": 6.3882,
+    "unseen_by_any_candidate_area_m2": 3.7413,
+    "visible_but_unselected_area_m2": 2.6469,
+    "base_unreachable_floor_area_m2": 223.2936,
+    "uncovered_on_base_unreachable_floor_area_m2": 5.9157,
+    "round_trip_distance_m": 294.719731,
+    "return_leg_distance_m": 8.421327,
+    "observation_headings": 180,
+    "six_heading_coverage_pct": 99.50227,
+    "six_heading_framing_pct": 86.048152,
+    "framing_pct": 79.232711,
+    "spin_angle_rad": 167.551608
+  }
+]

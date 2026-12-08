@@ -1,0 +1,6 @@
+/**:
+  ros__parameters:
+    scan_mode: stationary
+    settling_sec: 0.3
+    observation_dwell_sec: 2.0
+    fresh_observation_frames: 0

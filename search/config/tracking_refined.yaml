@@ -1,0 +1,20 @@
+/**:
+  ros__parameters:
+    tracking_mode: frame
+    merge_distance_m: 0.6
+    separation_frames: 2
+    separation_hold_frames: 4
+    confirmation_mode: evidence
+    confirmation_count: 5
+    minimum_views: 2
+    strong_confirmation_count: 2
+    confirmation_min_confidence: 0.55
+    confirmation_persistent_confidence: 0.65
+    confirmation_strong_confidence: 0.75
+    confirmation_consistency_m: 0.35
+    confirmation_strong_consistency_m: 0.22
+    confirmation_low_body_point_m: 0.50
+    confirmation_short_box_m: 0.95
+    depth_method: foreground
+    max_depth_m: 100.0
+    observation_weighting: uniform

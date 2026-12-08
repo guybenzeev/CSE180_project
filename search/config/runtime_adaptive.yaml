@@ -1,0 +1,8 @@
+/**:
+  ros__parameters:
+    scan_mode: stationary
+    settling_sec: 0.3
+    minimum_dwell_sec: 0.5
+    maximum_dwell_sec: 2.5
+    fresh_observation_frames: 2
+    person_dwell_sec: 2.0
