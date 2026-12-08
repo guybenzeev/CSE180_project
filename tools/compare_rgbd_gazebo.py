@@ -92,16 +92,19 @@ def compare_frame(frame, model_pose):
     result = dict(
         rgb_sha256=hashlib.sha256(bytes(frame["rgb"].data)).hexdigest(),
         depth_sha256=hashlib.sha256(bytes(depth.data)).hexdigest(),
-        camera_delta_xyz_m=None, optical_axis_angle_deg=None,
+        camera_delta_xyz_m=None, optical_axis_angle_deg=None, camera_rotation_deg=None,
         boxes=[])
     if model_pose is not None:
         world_camera_origin = apply(model_pose, base_camera[0])
-        optical_axis = np.array([0., 0., 1.])
-        logged_forward = apply(logged_camera, optical_axis) - logged_camera[0]
-        world_forward = apply(model_pose, apply(base_camera, optical_axis)) - world_camera_origin
+        basis = np.eye(3)
+        logged_axes = apply(logged_camera, basis) - logged_camera[0]
+        world_axes = apply(model_pose, apply(base_camera, basis)) - world_camera_origin
         result["camera_delta_xyz_m"] = (logged_camera[0] - world_camera_origin).tolist()
         result["optical_axis_angle_deg"] = float(np.degrees(np.arccos(np.clip(
-            np.dot(logged_forward, world_forward), -1., 1.))))
+            np.dot(logged_axes[2], world_axes[2]), -1., 1.))))
+        rotation_trace = np.sum(logged_axes * world_axes)
+        result["camera_rotation_deg"] = float(np.degrees(np.arccos(np.clip(
+            (rotation_trace - 1.) / 2., -1., 1.))))
     for index, item in enumerate(frame["detections"].detections):
         if not any(entry.hypothesis.class_id == "person" for entry in item.results):
             continue

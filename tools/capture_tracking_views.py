@@ -10,6 +10,7 @@ import cv2
 from detector.messages import image_to_bgr
 import numpy as np
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.serialization import serialize_message
 from rclpy.time import Time
@@ -123,9 +124,15 @@ def main():
                     if args.pose_comparison:
                         packed.update(camera=messages["calibration"][value],
                                       base_to_camera=base_to_camera)
-                    np.savez_compressed(directory / f"{value}.npz", **{
-                        key: np.frombuffer(serialize_message(item), dtype=np.uint8)
-                        for key, item in packed.items()})
+                    pending = directory / f".{value}.part"
+                    try:
+                        with pending.open("xb") as stream:
+                            np.savez_compressed(stream, **{
+                                key: np.frombuffer(serialize_message(item), dtype=np.uint8)
+                                for key, item in packed.items()})
+                        pending.replace(directory / f"{value}.npz")
+                    finally:
+                        pending.unlink(missing_ok=True)
                     if len(saved) == 0:
                         cv2.imwrite(str(directory / f"{value}-context.png"), image_to_bgr(rgb))
                     if batch.detections and annotated < 3:
@@ -136,10 +143,12 @@ def main():
         if args.return_to:
             stage_start(node, args.return_to, timeout=150.)
             print("Returned to the requested staging pose", flush=True)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        print("Stopped synchronized capture", flush=True)
     finally:
         listener.unregister()
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == "__main__":

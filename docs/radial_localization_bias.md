@@ -198,6 +198,12 @@ was added to the operational tracker. The four existing demo profiles,
 configuration are intact. Keep the live-validated `demo_uncertainty`
 profile for the current demo.
 
+The [automated motion follow-up](motion_dependent_localization.md)
+completed three repeated motion passes and refined stationary reference
+captures. The historical radial error did not recur. The follow-up
+isolated a distinct large transverse error in the timestamped pose
+chain using simultaneous Gazebo and RGB-D data.
+
 Both ROS packages built in Docker. Colcon reported 64 tests, zero failures
 and one existing skip, and four additional offline diagnostics tests
 passed. The short stationary capture verified exact raw RGB, depth,

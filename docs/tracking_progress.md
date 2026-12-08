@@ -1,5 +1,17 @@
 # Secondary-track suppression checkpoint
 
+## 2026-12-07 · Automated motion diagnostics
+
+- Verified archived A and B had identical physical poses. Recorded
+  distinct, refined stationary headings near both requested poses.
+- Completed three slow and normal rotation pairs, three slow translations
+  and three return passes on the running seed-2026 simulation. The
+  1,118 paired frames in the main suite showed a maximum outward
+  radial error of 0.285 m.
+- A separate return-turn error reached 0.766 m XY with TF and fell to
+  0.110 m using the same pixels with Gazebo pose. The historical radial
+  error did not recur. See [motion findings, plots and commands](motion_dependent_localization.md).
+
 ## 2026-12-07 · Shared radial localization bias
 
 - Checkpointed the live-validated `demo_uncertainty` at
