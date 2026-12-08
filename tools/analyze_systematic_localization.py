@@ -2,6 +2,7 @@
 """Audit exact replay memberships and estimate motion from the practice camera geometry."""
 
 import argparse
+from bisect import bisect_right
 from collections import defaultdict
 import json
 import math
@@ -48,10 +49,27 @@ def estimate_motion(frames):
     return {stamp: votes[0] for stamp, votes in neighbors.items() if len(set(votes)) == 1}
 
 
+def recorded_phases(audit, stamps):
+    intervals = sorted((int(start), int(end), phase)
+                       for label, start, end, phase in
+                       (line.split() for line in audit.splitlines()
+                        if line.startswith("acquisition_phase ")))
+    if not intervals:
+        return None
+    starts = [begin for begin, _, _ in intervals]
+    result = {}
+    for stamp in stamps:
+        index = bisect_right(starts, stamp) - 1
+        if index >= 0 and stamp < intervals[index][1]:
+            result[stamp] = intervals[index][2]
+    return result
+
+
 def trace_membership(trace):
     members = defaultdict(list)
     decisions = defaultdict(list)
-    confirmations = defaultdict(list)
+    votes = defaultdict(list)
+    covariances = defaultdict(list)
     for line in trace.splitlines():
         if line.startswith("track_obs "):
             _, track, stamp, *fields, ordinal = line.split()
@@ -59,11 +77,15 @@ def trace_membership(trace):
         elif line.startswith("confirmation_decision "):
             _, stamp, track, *fields = line.split()
             decisions[int(track)].append(dict(stamp=int(stamp), **dict(v.split("=") for v in fields)))
-        elif line.startswith("confirmation_vote ") and line.endswith("viewpoint_witness=1"):
+        elif line.startswith("confirmation_vote "):
             _, stamp, track, acquisition, ordinal, *fields = line.split()
-            confirmations[int(track)].append(dict(stamp=int(stamp), acquisition=int(acquisition),
+            votes[int(track)].append(dict(stamp=int(stamp), acquisition=int(acquisition),
                 ordinal=int(ordinal), **{k: float(v) for k, v in (field.split("=") for field in fields)}))
-    return members, decisions, confirmations
+        elif line.startswith("confirmation_covariance "):
+            _, stamp, track, *fields = line.split()
+            covariances[int(track)].append(dict(stamp=int(stamp), **{
+                k: float(v) for k, v in (field.split("=") for field in fields)}))
+    return members, decisions, votes, covariances
 
 
 def rows_for_track(members, frames, motion, target):
@@ -124,17 +146,28 @@ def main():
                 parser.error("motion and pixel audit requires logged projected box dimensions")
             frames[int(stamp)].append(tuple(map(float, fields[:20])))
     trace = args.trace.read_text()
-    records, decisions, witnesses = trace_membership(trace)
-    motion = estimate_motion(frames)
-    audit = audit_rows(args.merge_audit.read_text()) if args.merge_audit else {}
+    records, decisions, votes, covariances = trace_membership(trace)
+    audit_text = args.merge_audit.read_text() if args.merge_audit else ""
+    audit = audit_rows(audit_text)
+    motion = recorded_phases(audit_text, frames)
+    phase_source = "recorded action intervals"
+    if motion is None:
+        motion = estimate_motion(frames)
+        phase_source = "estimated motion"
+    for track_votes in votes.values():
+        for vote in track_votes:
+            vote["phase"] = motion.get(vote["acquisition"], "unknown")
     results = {}
     for primary, fragment, x, y in args.pair:
         first, second = sorted((int(primary), int(fragment)))
         results[f"{primary}/{fragment}"] = {
             "merge_checks": audit.get((first, second), []),
+            "phase_source": phase_source,
             **{i: {"members": summarize(rows_for_track(records[int(i)], frames, motion,
                                                         (float(x), float(y)))),
-                   "decisions": decisions[int(i)], "viewpoint_witnesses": witnesses[int(i)]}
+                   "decisions": decisions[int(i)], "qualifying_votes": votes[int(i)],
+                   "confirmation_covariances": covariances[int(i)],
+                   "viewpoint_witnesses": [v for v in votes[int(i)] if v["viewpoint_witness"]]}
                for i in (primary, fragment)}
         }
     print(json.dumps(results, indent=2))

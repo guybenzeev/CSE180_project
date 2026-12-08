@@ -655,9 +655,15 @@ namespace
 {
 bool enough_geometric_views(
   const Point3 & mean, const std::vector<const Observation *> & observations, std::size_t minimum,
-  ViewpointAssessment assessment, double strong_consistency, ConfirmationEvidence * details)
+  ViewpointAssessment assessment, const EvidenceConfirmation & criteria,
+  ConfirmationEvidence * details)
 {
-  struct Ray {double x, y, range, uncertainty; const Observation * observation;};
+  struct Ray
+  {
+    double x, y, range, transverse;
+    CovarianceXY covariance;
+    const Observation * observation;
+  };
   std::vector<Ray> views;
   const double angular_cosine = std::cos(25. * std::acos(-1.) / 180.);
   constexpr double lateral_baseline = .75;
@@ -665,21 +671,38 @@ bool enough_geometric_views(
   const bool assess_uncertainty = assessment == ViewpointAssessment::uncertainty_lateral;
   const bool require_resolved_vote = assessment == ViewpointAssessment::resolved ||
     assessment == ViewpointAssessment::resolved_lateral;
+  const auto angular_policy = criteria.angular_uncertainty;
+  const double limit = criteria.strong_consistency_m;
+  std::optional<bool> grouped_precise;
   // A lateral baseline of 0.75 m at the existing 8 m reference range.
   const double lateral_cosine = 8. / std::hypot(8., lateral_baseline);
+  const auto angular_precise = [&](const Ray & ray, const Ray & previous) {
+      if (angular_policy == AngularUncertainty::pair) {
+        return independent_pair_uncertainty(ray.covariance, previous.covariance) <= limit;
+      }
+      if (angular_policy == AngularUncertainty::grouped) {
+        if (!grouped_precise) {
+          const auto estimate = grouped_uncertainty(observations, mean);
+          grouped_precise = estimate && estimate->groups >= minimum &&
+            major_axis_uncertainty(estimate->covariance) <= limit;
+        }
+        return *grouped_precise;
+      }
+      return true;
+    };
   const auto independent = [&](const Ray & ray, const Ray & previous) -> const char * {
-      const bool resolved_vote = std::min(ray.uncertainty, previous.uncertainty) <= strong_consistency;
+      const bool resolved_vote = std::min(ray.transverse, previous.transverse) <= limit;
       if (assessment == ViewpointAssessment::resolved && !resolved_vote) {
         return nullptr;
       }
       const double dot = ray.x * previous.x + ray.y * previous.y;
-      if (dot <= angular_cosine) {return "angular";}
+      if (dot <= angular_cosine) {return angular_precise(ray, previous) ? "angular" : nullptr;}
       if (assessment == ViewpointAssessment::angular || dot > lateral_cosine) {return nullptr;}
       if (require_resolved_vote && !resolved_vote) {return nullptr;}
       const double sine = std::abs(ray.x * previous.y - ray.y * previous.x);
       const double separation = std::min(ray.range, previous.range) * sine;
       const double required = assess_uncertainty ?
-        std::max(lateral_baseline, normal_95_percent * std::hypot(ray.uncertainty, previous.uncertainty)) :
+        std::max(lateral_baseline, normal_95_percent * std::hypot(ray.transverse, previous.transverse)) :
         lateral_baseline;
       return separation >= required ? "lateral" : nullptr;
     };
@@ -689,9 +712,11 @@ bool enough_geometric_views(
     const double y = camera.y - mean.y;
     const double range = std::hypot(x, y);
     if (!(range > 0.) || !std::isfinite(range)) {continue;}
-    const double uncertainty = (assess_uncertainty || require_resolved_vote) ?
+    const double transverse = (assess_uncertainty || require_resolved_vote) ?
       transverse_uncertainty(*observation) : 0.;
-    const Ray ray{x / range, y / range, range, uncertainty, observation};
+    const auto covariance = angular_policy == AngularUncertainty::pair ?
+      measurement_covariance(*observation) : CovarianceXY{};
+    const Ray ray{x / range, y / range, range, transverse, covariance, observation};
     const auto differs = [&](const Ray & previous) {return independent(ray, previous);};
     if (minimum == 2) {
       for (const auto & previous : views) {
@@ -720,12 +745,13 @@ bool enough_geometric_views(
 
 bool enough_views(
   const Point3 & mean, const std::vector<const Observation *> & observations, std::size_t minimum,
-  ViewpointAssessment assessment, double strong_consistency, ConfirmationEvidence * details)
+  ViewpointAssessment assessment, const EvidenceConfirmation & criteria,
+  ConfirmationEvidence * details)
 {
   if (minimum == 1) {return !observations.empty();}
   if (assessment != ViewpointAssessment::legacy) {
     return enough_geometric_views(
-      mean, observations, minimum, assessment, strong_consistency, details);
+      mean, observations, minimum, assessment, criteria, details);
   }
   std::vector<const Observation *> views;
   const auto bearing = [&](const Point3 & camera) {
@@ -763,6 +789,25 @@ bool quality_observation(
   return !low_short && depth.depth && depth.total != 0 &&
          depth.selected_pixels >= .25 * depth.total && depth.selected_mad <= .18 &&
          observation.confidence >= criteria.minimum_confidence && spread <= criteria.consistency_m;
+}
+
+double viewing_range(const Observation & observation)
+{
+  return std::hypot(horizontal_distance(observation.position, observation.camera_position),
+    observation.position.z - observation.camera_position.z);
+}
+
+bool single_view_quality(const Observation & observation, const EvidenceConfirmation & criteria)
+{
+  const auto assessment = criteria.single_view_assessment;
+  const bool use_range = assessment == SingleViewAssessment::range ||
+    assessment == SingleViewAssessment::range_uncertainty;
+  const bool use_uncertainty = assessment == SingleViewAssessment::uncertainty ||
+    assessment == SingleViewAssessment::range_uncertainty;
+  const double distance = use_range ? viewing_range(observation) : *observation.depth.depth;
+  return distance <= criteria.single_view_strong_max_depth_m &&
+         observation.projected_height <= criteria.single_view_max_projected_height_m &&
+         (!use_uncertainty || transverse_uncertainty(observation) <= criteria.strong_consistency_m);
 }
 
 std::vector<const Observation *> quality_observations(
@@ -849,7 +894,7 @@ const char * TrackStore::confirmation_reason(const Track & track, ConfirmationEv
     };
   const auto views = [&](const auto & votes) {
       return enough_views(track.mean, votes, options_.minimum_views,
-        options_.viewpoint_assessment, criteria.strong_consistency_m, details);
+        options_.viewpoint_assessment, criteria, details);
     };
   if (!criteria.enabled) {
     if (track.observations < options_.confirmation_count) {return nullptr;}
@@ -882,17 +927,16 @@ const char * TrackStore::confirmation_reason(const Track & track, ConfirmationEv
     if (depth.selected_pixels >= .5 * depth.total && depth.selected_mad <= .08 &&
       spread <= criteria.strong_consistency_m)
     {
-      const bool single_view_quality = *depth.depth <= criteria.single_view_strong_max_depth_m &&
-        observation.projected_height <= criteria.single_view_max_projected_height_m;
+      const bool single = single_view_quality(observation, criteria);
       if (observation.confidence >= criteria.strong_confidence) {
-        near_strong += single_view_quality;
-        if (single_view_quality && details) {single_strong.push_back(&observation);}
+        near_strong += single;
+        if (single && details) {single_strong.push_back(&observation);}
         if (near_strong >= criteria.strong_count) {return accept("single_strong", single_strong);}
         strong_votes.push_back(&observation);
       }
       if (observation.confidence >= criteria.persistent_confidence) {
-        near_persistent += single_view_quality;
-        if (single_view_quality && details) {single_persistent.push_back(&observation);}
+        near_persistent += single;
+        if (single && details) {single_persistent.push_back(&observation);}
         if (near_persistent >= options_.confirmation_count) {
           return accept("single_persistent", single_persistent);
         }
@@ -919,6 +963,12 @@ void TrackStore::write_confirmation_diagnostics(
   out << "confirmation_decision " << stamp << ' ' << track.id << " reason=" << reason <<
     " geometry=" << details.geometry << " qualifying=" << details.qualifying.size() <<
     " viewpoint_witnesses=" << details.viewpoints.size() << '\n';
+  if (const auto uncertainty = grouped_uncertainty(details.qualifying, track.mean)) {
+    const auto & p = uncertainty->covariance;
+    out << "confirmation_covariance " << stamp << ' ' << track.id << " groups=" <<
+      uncertainty->groups << " major_axis_sigma_m=" << major_axis_uncertainty(p) <<
+      " xx=" << p.xx << " xy=" << p.xy << " yy=" << p.yy << '\n';
+  }
   if (details.viewpoints.size() == 2) {
     const auto & first = details.viewpoints[0]->camera_position;
     const auto & second = details.viewpoints[1]->camera_position;
@@ -946,7 +996,8 @@ void TrackStore::write_confirmation_diagnostics(
       " transverse_sigma_m=" << transverse_uncertainty(*observation) <<
       " bearing_deg=" << std::atan2(y, x) * 180. / std::acos(-1.) <<
       " range_m=" << std::hypot(x, y) << " position_residual_m=" <<
-      horizontal_distance(observation->position, track.mean) << " viewpoint_witness=" <<
+      horizontal_distance(observation->position, track.mean) <<
+      " viewing_range_m=" << viewing_range(*observation) << " viewpoint_witness=" <<
       (std::find(details.viewpoints.begin(), details.viewpoints.end(), observation) !=
         details.viewpoints.end()) << '\n';
   }
@@ -1073,6 +1124,23 @@ ViewpointAssessment parse_viewpoint_assessment(const std::string & name)
   if (name == "resolved_lateral") {return ViewpointAssessment::resolved_lateral;}
   if (name == "resolved") {return ViewpointAssessment::resolved;}
   throw std::invalid_argument("invalid viewpoint assessment: " + name);
+}
+
+SingleViewAssessment parse_single_view_assessment(const std::string & name)
+{
+  if (name == "optical_depth") {return SingleViewAssessment::optical_depth;}
+  if (name == "range") {return SingleViewAssessment::range;}
+  if (name == "uncertainty") {return SingleViewAssessment::uncertainty;}
+  if (name == "range_uncertainty") {return SingleViewAssessment::range_uncertainty;}
+  throw std::invalid_argument("invalid single-view assessment: " + name);
+}
+
+AngularUncertainty parse_angular_uncertainty(const std::string & name)
+{
+  if (name == "none") {return AngularUncertainty::none;}
+  if (name == "pair") {return AngularUncertainty::pair;}
+  if (name == "grouped") {return AngularUncertainty::grouped;}
+  throw std::invalid_argument("invalid angular uncertainty assessment: " + name);
 }
 
 void write_observation(std::ostream & out, const Observation & o)

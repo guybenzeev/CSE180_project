@@ -221,9 +221,10 @@ retains strict sequential association. The optional profile uses the same detect
 topics and timestamped projection, association and merge gates, marker
 publishing, actual counts, simulator timing, Nav2 waypoint and Spin
 sequence, and return to start. Runtime input is observation data only.
-Use the live-validated `demo_probabilistic` for the demo. The two retained
-fragments motivate targeted camera and pose captures before changing the
-position estimator.
+`demo_resolved` subsequently completed a live seed-789 run in 954.62
+simulated seconds with 13/13 matches and 15 confirmed tracks. It is the
+live-validated demo recommendation. The [confirmation follow-up](confirmation_pathways.md)
+traces the two remaining fragments and evaluates `demo_uncertainty` in replay.
 
 ## Exact commands
 

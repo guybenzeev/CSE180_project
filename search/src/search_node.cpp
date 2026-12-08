@@ -399,6 +399,10 @@ private:
       "single_view_strong_max_depth_m", 1000., .3, 1000.);
     evidence.single_view_max_projected_height_m = bounded_parameter(
       "single_view_max_projected_height_m", 1000., 1., 1000.);
+    evidence.single_view_assessment = parse_single_view_assessment(
+      declare_parameter("single_view_assessment", std::string("optical_depth")));
+    evidence.angular_uncertainty = parse_angular_uncertainty(
+      declare_parameter("angular_uncertainty", std::string("none")));
     auto & suppression = options.suppression;
     suppression.enabled = declare_parameter("secondary_suppression_enabled", false);
     suppression.neighborhood_m = bounded_parameter(

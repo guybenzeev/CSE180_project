@@ -40,6 +40,19 @@ COMMON = (
     "--map-bounds", "-15.1", "-25", "0", "30.1799993254", "50.2199988782",
     "--legacy-image-size", "320", "240",
 )
+CONFIRMATION_TRIALS = (
+    ("live_resolved", "optical_depth", "none", "average"),
+    ("viewing_range", "range", "none", "average"),
+    ("single_uncertainty", "uncertainty", "none", "average"),
+    ("single_range_and_uncertainty", "range_uncertainty", "none", "average"),
+    ("angular_pair", "optical_depth", "pair", "average"),
+    ("angular_grouped", "optical_depth", "grouped", "average"),
+    ("range_and_pair", "range", "pair", "average"),
+    ("range_and_grouped", "range", "grouped", "average"),
+    ("uncertainty_and_grouped", "uncertainty", "grouped", "average"),
+    ("both_paths", "range_uncertainty", "grouped", "average"),
+    ("grouped_position", "optical_depth", "none", "viewpoint_kalman"),
+)
 
 
 def score(output, truth):
@@ -87,8 +100,10 @@ def main():
     parser.add_argument("--runtime", type=Path, default=Path(".cse180-runtime"))
     parser.add_argument("--manifests", type=Path, default=Path("docs/evaluation"))
     parser.add_argument("--repetitions", type=int, default=5)
-    parser.add_argument("--seed789-recording", type=Path,
-                        help="add a 13-person seed-789 capture and the measurement-quality ablations")
+    parser.add_argument("--seed789-recording", type=Path, action="append", default=[],
+                        help="add a 13-person seed-789 capture (repeatable)")
+    parser.add_argument("--confirmation-pathways", action="store_true",
+                        help="compare range and covariance changes on top of demo_resolved")
     args = parser.parse_args()
     if args.repetitions < 1:
         parser.error("--repetitions must be positive")
@@ -101,27 +116,36 @@ def main():
         if not len(truth) == len({tuple(person["xy_m"]) for person in truth}) == population:
             raise ValueError(f"expected {population} unique positions in {manifest}")
         captures[name] = (runs / f"{name}.observations", truth)
-    variants = [(name, weighting, viewpoints, estimation, ".31")
-                for name, weighting, viewpoints, estimation in VARIANTS]
-    if args.seed789_recording:
+    for capture in args.seed789_recording:
         _, truth = captures["pilot-seed789-optimized"]
-        captures[args.seed789_recording.stem] = (args.seed789_recording, truth)
-        variants.extend((
-            ("uncertainty_lateral", "uniform", "uncertainty_lateral", "average", ".31"),
-            ("resolved_lateral", "uniform", "resolved_lateral", "average", ".31"),
-            ("resolved", "uniform", "resolved", "average", ".31"),
-            ("no_surface_shift", "uniform", "angular_lateral", "average", "0"),
-        ))
+        captures[capture.stem] = (capture, truth)
+    if args.confirmation_pathways:
+        variants = [(name, "uniform", ["--viewpoints", "resolved_lateral",
+                                      "--surface-to-center", ".31", "--estimation", estimation,
+                                      "--single-view", single, "--angular-uncertainty", angular])
+                    for name, single, angular, estimation in CONFIRMATION_TRIALS]
+    else:
+        configurations = [(name, weighting, viewpoints, estimation, ".31")
+                          for name, weighting, viewpoints, estimation in VARIANTS]
+        if args.seed789_recording:
+            configurations.extend((
+                ("uncertainty_lateral", "uniform", "uncertainty_lateral", "average", ".31"),
+                ("resolved_lateral", "uniform", "resolved_lateral", "average", ".31"),
+                ("resolved", "uniform", "resolved", "average", ".31"),
+                ("no_surface_shift", "uniform", "angular_lateral", "average", "0"),
+            ))
+        variants = [(name, weighting, ["--viewpoints", viewpoints, "--estimation", estimation,
+                                      "--surface-to-center", shift])
+                    for name, weighting, viewpoints, estimation, shift in configurations]
     for label, file, points in CONTROLLED:
         captures[label] = (runs / file, [{"name": str(i), "xy_m": xy} for i, xy in enumerate(points)])
 
     results = {}
     for name, (capture, truth) in captures.items():
         results[name] = {}
-        for variant, weighting, viewpoints, estimation, shift in variants:
+        for variant, weighting, options in variants:
             command = [str(args.replay.resolve()), str(capture), "evidence", "5", weighting, "2",
-                       *COMMON, "--viewpoints", viewpoints, "--estimation", estimation,
-                       "--surface-to-center", shift, "--benchmark"]
+                       *COMMON, *options, "--benchmark"]
             times = []
             for _ in range(args.repetitions):
                 output = subprocess.check_output(command, text=True)

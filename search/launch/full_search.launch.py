@@ -37,6 +37,8 @@ def generate_launch_description():
             'route_plan': ParameterValue(LaunchConfiguration('route_plan'), value_type=str),
             'viewpoint_assessment': LaunchConfiguration('viewpoint_assessment'),
             'position_estimation': LaunchConfiguration('position_estimation'),
+            'single_view_assessment': LaunchConfiguration('single_view_assessment'),
+            'angular_uncertainty': LaunchConfiguration('angular_uncertainty'),
             'observation_log': ParameterValue(
                 LaunchConfiguration('observation_log'), value_type=str),
             'merge_diagnostic_log': ParameterValue(
@@ -51,6 +53,10 @@ def generate_launch_description():
                               choices=['legacy', 'angular', 'angular_lateral', 'resolved_lateral']),
         DeclareLaunchArgument('position_estimation', default_value='average',
                               choices=['average', 'kalman', 'viewpoint_kalman']),
+        DeclareLaunchArgument('single_view_assessment', default_value='optical_depth',
+                              choices=['optical_depth', 'range', 'uncertainty', 'range_uncertainty']),
+        DeclareLaunchArgument('angular_uncertainty', default_value='none',
+                              choices=['none', 'pair', 'grouped']),
         DeclareLaunchArgument('tracking_config', default_value=PathJoinSubstitution([
             FindPackageShare('search'), 'config', 'tracking_default.yaml'])),
         DeclareLaunchArgument('runtime_config', default_value=PathJoinSubstitution([

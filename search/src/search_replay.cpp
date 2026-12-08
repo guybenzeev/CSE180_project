@@ -25,6 +25,8 @@ int main(int argc, char ** argv)
       "[--lateral-pixels PIXELS] [--max-suppression-radius METERS] "
       "[--max-radial-offset METERS] "
       "[--viewpoints legacy|angular|angular_lateral|uncertainty_lateral|resolved_lateral|resolved] "
+      "[--single-view optical_depth|range|uncertainty|range_uncertainty] "
+      "[--angular-uncertainty none|pair|grouped] "
       "[--estimation average|kalman|viewpoint_kalman] [--legacy-image-size WIDTH HEIGHT] "
       "[--benchmark] [--explain] [--trace]\n";
     return 2;
@@ -61,6 +63,10 @@ int main(int argc, char ** argv)
         trace = true;
       } else if (argument == "--viewpoints" && index + 1 < argc) {
         options.viewpoint_assessment = parse_viewpoint_assessment(argv[++index]);
+      } else if (argument == "--single-view" && index + 1 < argc) {
+        options.confirmation.single_view_assessment = parse_single_view_assessment(argv[++index]);
+      } else if (argument == "--angular-uncertainty" && index + 1 < argc) {
+        options.confirmation.angular_uncertainty = parse_angular_uncertainty(argv[++index]);
       } else if (argument == "--estimation" && index + 1 < argc) {
         options.estimation = parse_estimation(argv[++index]);
       } else if (argument == "--legacy-image-size" && index + 2 < argc) {

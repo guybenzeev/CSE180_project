@@ -125,7 +125,7 @@ case "$mode" in
       tracking) ;;
       refined) tracking_file=tracking_refined.yaml ;;
       experimental) tracking_file=tracking_experimental.yaml ;;
-      demo_optimized|demo_probabilistic|demo_resolved)
+      demo_optimized|demo_probabilistic|demo_resolved|demo_uncertainty)
         tracking_file=tracking_experimental.yaml
         runtime_file=runtime_demo_optimized.yaml
         profile_args=(route_plan:=demo_optimized detector_inference_worker:=true
@@ -133,6 +133,10 @@ case "$mode" in
         case "$profile" in
           demo_probabilistic) profile_args+=(viewpoint_assessment:=angular_lateral) ;;
           demo_resolved) profile_args+=(viewpoint_assessment:=resolved_lateral) ;;
+          demo_uncertainty)
+            profile_args+=(viewpoint_assessment:=resolved_lateral
+              single_view_assessment:=range angular_uncertainty:=grouped)
+            ;;
         esac
         ;;
       suppression) tracking_file=tracking_suppression.yaml ;;

@@ -591,11 +591,14 @@ angles. The strict angle-only trial missed a distant controlled person.
 updates on the optimized route. Covariance-weighted and correlation-aware
 fusion are available as experiments. The subsequent live seed-789 run
 completed 27 waypoints and 128 headings in 951.16 simulated seconds with
-13/13 matches and 17 reports (76.47% precision). The replay-only
-`demo_resolved` candidate yielded 15 reports with the same 13 matches.
-`demo_probabilistic` is the live-validated demo choice. See the
-[estimation ablations](probabilistic_estimation.md) and the
-[systematic localization follow-up](systematic_localization.md).
+13/13 matches and 17 reports (76.47% precision). The follow-up
+`demo_resolved` profile yielded 15 replay reports with the same 13 matches and
+subsequently reproduced that result live in 954.62 simulated seconds. It is
+the live-validated demo choice. In the latest recording, the optional
+`demo_uncertainty` replay kept all 13 matches and reported 13 tracks.
+[Estimation ablations](probabilistic_estimation.md) ·
+[Systematic localization follow-up](systematic_localization.md) ·
+[Confirmation pathway ablations](confirmation_pathways.md)
 
 ### Final CSE180 compliance audit
 

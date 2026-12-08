@@ -782,6 +782,111 @@ TEST(Confirmation, ResolvedLateralEvidenceRetainsWidelySeparatedDistantViews)
   EXPECT_TRUE(wide.is_confirmed(wide.all().front()));
 }
 
+TEST(Confirmation, ViewingRangeDistinguishesOffAxisFromCenteredSingleView)
+{
+  auto options = suppression_options();
+  options.suppression.enabled = false;
+  options.viewpoint_assessment = warehouse_search::ViewpointAssessment::resolved_lateral;
+  TrackStore optical_depth(.6, options);
+  options.confirmation.single_view_assessment = warehouse_search::SingleViewAssessment::range;
+  TrackStore range(.6, options);
+  auto off_axis = supported_detection(0., -7.5, -4.);
+  off_axis.depth.depth = 7.5;  // Optical Z is below 8 m, but the viewing range is above it.
+  for (std::int64_t stamp = 1; stamp <= 2; ++stamp) {
+    optical_depth.add_frame(stamp, {off_axis});
+    range.add_frame(stamp, {off_axis});
+  }
+  ASSERT_EQ(range.all().size(), 1U);
+  EXPECT_TRUE(optical_depth.is_confirmed(optical_depth.all().front()));
+  EXPECT_FALSE(range.is_confirmed(range.all().front()));
+
+  TrackStore centered(.6, options);
+  off_axis.camera_position.y = 0.;
+  off_axis.projected_height = .65;  // A brief partially occluded view.
+  centered.add_frame(1, {off_axis});
+  EXPECT_FALSE(centered.is_confirmed(centered.all().front()));
+  centered.add_frame(2, {off_axis});
+  EXPECT_TRUE(centered.is_confirmed(centered.all().front()));
+}
+
+TEST(Confirmation, SingleViewCovarianceUsesMeasurementPrecision)
+{
+  auto options = suppression_options();
+  options.suppression.enabled = false;
+  options.confirmation.single_view_assessment = warehouse_search::SingleViewAssessment::uncertainty;
+  TrackStore tracker(.6, options);
+  auto detection = supported_detection(0., -4., 0., 160.);
+  detection.box.width = 9.;
+  detection.projection = warehouse_search::legacy_projection(detection, 320, 240);
+  ASSERT_GT(warehouse_search::transverse_uncertainty(detection), .22);
+  for (std::int64_t stamp = 1; stamp <= 7; ++stamp) {tracker.add_frame(stamp, {detection});}
+  EXPECT_FALSE(tracker.is_confirmed(tracker.all().front()));
+  detection.box.width = 25.;
+  detection.projection = warehouse_search::legacy_projection(detection, 320, 240);
+  tracker.add_frame(8, {detection});
+  EXPECT_FALSE(tracker.is_confirmed(tracker.all().front()));
+  tracker.add_frame(9, {detection});
+  EXPECT_TRUE(tracker.is_confirmed(tracker.all().front()));
+}
+
+TEST(Confirmation, GroupedCovariancePreservesComplementaryDistantViews)
+{
+  auto options = suppression_options();
+  options.suppression.enabled = false;
+  options.viewpoint_assessment = warehouse_search::ViewpointAssessment::resolved_lateral;
+  options.confirmation.angular_uncertainty = warehouse_search::AngularUncertainty::grouped;
+  auto first = supported_detection(0., -12., 0., 160., .62);
+  first.depth.depth = 12.;
+  first.depth.median = 12.;
+  first.box.width = 8.;
+  first.projection = warehouse_search::legacy_projection(first, 320, 240);
+  auto cross = first;
+  cross.camera_position = {0., -12., .25};
+  cross.projection = warehouse_search::legacy_projection(cross, 320, 240);
+
+  TrackStore uncertain(.6, options);
+  for (std::int64_t stamp = 1; stamp <= 8; ++stamp) {uncertain.add_frame(stamp, {first});}
+  uncertain.add_frame(9, {cross});
+  ASSERT_EQ(uncertain.all().size(), 1U);
+  EXPECT_FALSE(uncertain.is_confirmed(uncertain.all().front()));
+  EXPECT_EQ(uncertain.all().front().observations, 9U);
+
+  // Two perpendicular rays still exceed the single-view transverse limit,
+  // while their complementary depth axes give a precise XY intersection.
+  first.box.width = cross.box.width = 12.;
+  first.projection = warehouse_search::legacy_projection(first, 320, 240);
+  cross.projection = warehouse_search::legacy_projection(cross, 320, 240);
+  ASSERT_GT(warehouse_search::transverse_uncertainty(first), .22);
+  TrackStore complementary(.6, options);
+  for (std::int64_t stamp = 1; stamp <= 4; ++stamp) {complementary.add_frame(stamp, {first});}
+  complementary.add_frame(5, {cross});
+  EXPECT_TRUE(complementary.is_confirmed(complementary.all().front()));
+}
+
+TEST(Estimation, GroupedUncertaintyDoesNotShrinkWithRepeatedSameView)
+{
+  const auto first = supported_detection(0.);
+  const auto cross = supported_detection(0., 0., -4.);
+  std::vector<const Observation *> repeated(50, &first);
+  const auto once = warehouse_search::grouped_uncertainty({&first}, first.position);
+  const auto burst = warehouse_search::grouped_uncertainty(repeated, first.position);
+  ASSERT_TRUE(once);
+  ASSERT_TRUE(burst);
+  EXPECT_EQ(burst->groups, 1U);
+  EXPECT_NEAR(burst->covariance.xx, once->covariance.xx, 1e-12);
+  auto no_ray = first;
+  no_ray.camera_position = first.position;
+  repeated.push_back(&no_ray);
+  repeated.push_back(&cross);
+  const auto diverse = warehouse_search::grouped_uncertainty(repeated, first.position);
+  ASSERT_TRUE(diverse);
+  EXPECT_EQ(diverse->groups, 2U);
+  EXPECT_LT(diverse->covariance.xx, burst->covariance.xx);
+  EXPECT_NEAR(warehouse_search::independent_pair_uncertainty(
+    warehouse_search::measurement_covariance(first), warehouse_search::measurement_covariance(cross)),
+    warehouse_search::major_axis_uncertainty(diverse->covariance), 1e-12);
+}
+
 TEST(Confirmation, RotatedMapBoundsKeepOutsideTrackTentative)
 {
   TrackStore tracker(.6, warehouse_search::TrackingOptions{});

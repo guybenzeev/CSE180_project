@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iterator>
 #include <stdexcept>
 
 namespace warehouse_search
@@ -45,6 +44,17 @@ CovarianceXY inverse(const CovarianceXY & matrix)
   return {x[0], (x[1] + y[0]) / 2., y[1]};
 }
 
+CovarianceXY add(CovarianceXY a, CovarianceXY b)
+{
+  return {a.xx + b.xx, a.xy + b.xy, a.yy + b.yy};
+}
+
+CovarianceXY mean_information(const ViewpointEstimate & view)
+{
+  const double count = view.observations;
+  return {view.information.xx / count, view.information.xy / count, view.information.yy / count};
+}
+
 CovarianceXY transform(const Matrix & matrix, const CovarianceXY & covariance)
 {
   const auto a = multiply(covariance, matrix[0]);
@@ -78,16 +88,21 @@ void fuse_position(Track & track, const Vector & position, const CovarianceXY & 
     from_prior.xy + from_measurement.xy, from_prior.yy + from_measurement.yy};
 }
 
-void fuse_viewpoints(Track & track, const Observation & observation, const CovarianceXY & covariance)
+std::optional<double> viewing_bearing(const Point3 & reference, const Point3 & camera)
 {
-  const double dx = observation.position.x - observation.camera_position.x;
-  const double dy = observation.position.y - observation.camera_position.y;
+  const double dx = reference.x - camera.x;
+  const double dy = reference.y - camera.y;
   const bool valid_ray = std::isfinite(dx) && std::isfinite(dy) && (dx != 0. || dy != 0.);
-  const auto bearing = valid_ray ? std::optional<double>(std::atan2(dy, dx)) : std::nullopt;
+  return valid_ray ? std::optional<double>(std::atan2(dy, dx)) : std::nullopt;
+}
+
+ViewpointEstimate & viewpoint_for(
+  std::vector<ViewpointEstimate> & viewpoints, std::optional<double> bearing)
+{
   const double pi = std::acos(-1.);
   double nearest = 25. * pi / 180.;
-  auto group = track.viewpoints.end();
-  for (auto candidate = track.viewpoints.begin(); candidate != track.viewpoints.end(); ++candidate) {
+  auto group = viewpoints.end();
+  for (auto candidate = viewpoints.begin(); candidate != viewpoints.end(); ++candidate) {
     if (bearing.has_value() != candidate->bearing.has_value()) {continue;}
     const double angle = bearing ?
       std::abs(std::remainder(*bearing - *candidate->bearing, 2. * pi)) : 0.;
@@ -96,26 +111,29 @@ void fuse_viewpoints(Track & track, const Observation & observation, const Covar
       group = candidate;
     }
   }
-  if (group == track.viewpoints.end()) {
-    track.viewpoints.push_back(ViewpointEstimate{bearing, {}, {}, 0});
-    group = std::prev(track.viewpoints.end());
+  if (group == viewpoints.end()) {
+    viewpoints.push_back(ViewpointEstimate{bearing, {}, {}, 0});
+    return viewpoints.back();
   }
+  return *group;
+}
+
+void fuse_viewpoints(Track & track, const Observation & observation, const CovarianceXY & covariance)
+{
+  auto & group = viewpoint_for(
+    track.viewpoints, viewing_bearing(observation.position, observation.camera_position));
   const auto information = inverse(covariance);
   const auto weighted_position = multiply(information, {observation.position.x, observation.position.y});
-  group->information.xx += information.xx;
-  group->information.xy += information.xy;
-  group->information.yy += information.yy;
-  group->information_position[0] += weighted_position[0];
-  group->information_position[1] += weighted_position[1];
-  ++group->observations;
+  group.information = add(group.information, information);
+  group.information_position[0] += weighted_position[0];
+  group.information_position[1] += weighted_position[1];
+  ++group.observations;
 
   // The average information of the group counts as one equivalent observation.
   track.covariance.reset();
   for (const auto & view : track.viewpoints) {
     const auto center = solve(view.information, view.information_position);
-    const double count = view.observations;
-    fuse_position(track, center, inverse({view.information.xx / count,
-      view.information.xy / count, view.information.yy / count}));
+    fuse_position(track, center, inverse(mean_information(view)));
   }
 }
 }  // namespace
@@ -210,6 +228,34 @@ double transverse_uncertainty(const Observation & observation)
   const Vector tangent{-dy / range, dx / range};
   const auto product = multiply(covariance, tangent);
   return std::sqrt(std::max(0., tangent[0] * product[0] + tangent[1] * product[1]));
+}
+
+double major_axis_uncertainty(const CovarianceXY & covariance)
+{
+  return std::sqrt((covariance.xx + covariance.yy +
+    std::hypot(covariance.xx - covariance.yy, 2. * covariance.xy)) / 2.);
+}
+
+double independent_pair_uncertainty(const CovarianceXY & first, const CovarianceXY & second)
+{
+  return major_axis_uncertainty(inverse(add(inverse(first), inverse(second))));
+}
+
+std::optional<GroupedUncertainty> grouped_uncertainty(
+  const std::vector<const Observation *> & observations, const Point3 & reference)
+{
+  std::vector<ViewpointEstimate> groups;
+  for (const auto * observation : observations) {
+    const auto bearing = viewing_bearing(reference, observation->camera_position);
+    if (!bearing) {continue;}
+    auto & group = viewpoint_for(groups, bearing);
+    group.information = add(group.information, inverse(measurement_covariance(*observation)));
+    ++group.observations;
+  }
+  if (groups.empty()) {return std::nullopt;}
+  CovarianceXY information{};
+  for (const auto & group : groups) {information = add(information, mean_information(group));}
+  return GroupedUncertainty{inverse(information), groups.size()};
 }
 
 void update_position(Track & track, const Observation & observation, Estimation estimation)

@@ -1,5 +1,18 @@
 # Secondary-track suppression checkpoint
 
+## 2026-12-07 · Remaining confirmation pathways
+
+- Checkpointed the live-validated `demo_resolved` source at
+  `8c607a87b2d0a4488ab299bef9a171e7f9a2f9e8`. Exact replay reproduced all
+  15 reports and both fragments' witnesses.
+- One fragment passed an 87.696° corroboration pair with uncertain
+  measurements. The other passed strong single-view confirmation
+  because optical depth was below 8 m while actual range was above it.
+- The optional `demo_uncertainty` candidate uses viewing range and
+  covariance across independent bearing groups. It preserved all 105
+  matches across ten full replays and all existing controlled matches.
+  The latest replay yielded 13 reports. See the [confirmation report](confirmation_pathways.md).
+
 ## 2026-12-07 · Systematic localization follow-up
 
 - Checkpointed the live-validated profile at

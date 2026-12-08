@@ -111,6 +111,8 @@ enum class ViewpointAssessment
 {
   legacy, angular, angular_lateral, uncertainty_lateral, resolved_lateral, resolved
 };
+enum class SingleViewAssessment {optical_depth, range, uncertainty, range_uncertainty};
+enum class AngularUncertainty {none, pair, grouped};
 
 struct EvidenceConfirmation
 {
@@ -125,6 +127,8 @@ struct EvidenceConfirmation
   double short_box_m{.95};
   double single_view_strong_max_depth_m{1000.};
   double single_view_max_projected_height_m{1000.};
+  SingleViewAssessment single_view_assessment{SingleViewAssessment::optical_depth};
+  AngularUncertainty angular_uncertainty{AngularUncertainty::none};
 };
 
 struct SecondarySuppression
@@ -164,6 +168,12 @@ struct ViewpointEstimate
   CovarianceXY information;
   std::array<double, 2> information_position{};
   std::size_t observations{};
+};
+
+struct GroupedUncertainty
+{
+  CovarianceXY covariance;
+  std::size_t groups;
 };
 
 struct Track
@@ -239,6 +249,10 @@ std::optional<HorizontalProjection> legacy_projection(
 
 CovarianceXY measurement_covariance(const Observation & observation);
 double transverse_uncertainty(const Observation & observation);
+double major_axis_uncertainty(const CovarianceXY & covariance);
+double independent_pair_uncertainty(const CovarianceXY & first, const CovarianceXY & second);
+std::optional<GroupedUncertainty> grouped_uncertainty(
+  const std::vector<const Observation *> & observations, const Point3 & reference);
 
 void update_position(Track & track, const Observation & observation, Estimation estimation);
 
@@ -273,7 +287,10 @@ public:
     return options_.estimation != Estimation::average ||
            options_.viewpoint_assessment == ViewpointAssessment::uncertainty_lateral ||
            options_.viewpoint_assessment == ViewpointAssessment::resolved_lateral ||
-           options_.viewpoint_assessment == ViewpointAssessment::resolved;
+           options_.viewpoint_assessment == ViewpointAssessment::resolved ||
+           options_.confirmation.single_view_assessment == SingleViewAssessment::uncertainty ||
+           options_.confirmation.single_view_assessment == SingleViewAssessment::range_uncertainty ||
+           options_.confirmation.angular_uncertainty != AngularUncertainty::none;
   }
 
 private:
@@ -294,6 +311,8 @@ private:
 Weighting parse_weighting(const std::string & name);
 Estimation parse_estimation(const std::string & name);
 ViewpointAssessment parse_viewpoint_assessment(const std::string & name);
+SingleViewAssessment parse_single_view_assessment(const std::string & name);
+AngularUncertainty parse_angular_uncertainty(const std::string & name);
 void write_observation(std::ostream & output, const Observation & observation);
 bool read_observation(std::istream & input, Observation & observation);
 
