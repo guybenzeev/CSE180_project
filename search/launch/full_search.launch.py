@@ -30,7 +30,8 @@ def generate_launch_description():
         package='search',
         executable='search_node',
         output='screen',
-        parameters=[LaunchConfiguration('tracking_config'), LaunchConfiguration('runtime_config'), {
+        parameters=[LaunchConfiguration('tracking_config'), LaunchConfiguration('runtime_config'),
+                    LaunchConfiguration('calibration_config'), {
             'use_sim_time': ParameterValue(use_sim_time, value_type=bool),
             'autonomous': True,
             'waypoint_limit': ParameterValue(waypoint_limit, value_type=int),
@@ -39,6 +40,7 @@ def generate_launch_description():
             'position_estimation': LaunchConfiguration('position_estimation'),
             'single_view_assessment': LaunchConfiguration('single_view_assessment'),
             'angular_uncertainty': LaunchConfiguration('angular_uncertainty'),
+            'pose_refinement': LaunchConfiguration('pose_refinement'),
             'observation_log': ParameterValue(
                 LaunchConfiguration('observation_log'), value_type=str),
             'merge_diagnostic_log': ParameterValue(
@@ -57,10 +59,14 @@ def generate_launch_description():
                               choices=['optical_depth', 'range', 'uncertainty', 'range_uncertainty']),
         DeclareLaunchArgument('angular_uncertainty', default_value='none',
                               choices=['none', 'pair', 'grouped']),
+        DeclareLaunchArgument('pose_refinement', default_value='none',
+                              choices=['none', 'scan']),
         DeclareLaunchArgument('tracking_config', default_value=PathJoinSubstitution([
             FindPackageShare('search'), 'config', 'tracking_default.yaml'])),
         DeclareLaunchArgument('runtime_config', default_value=PathJoinSubstitution([
             FindPackageShare('search'), 'config', 'runtime_stationary.yaml'])),
+        DeclareLaunchArgument('calibration_config', default_value=PathJoinSubstitution([
+            FindPackageShare('search'), 'config', 'calibration_none.yaml'])),
         DeclareLaunchArgument('observation_log', default_value=''),
         DeclareLaunchArgument('merge_diagnostic_log', default_value=''),
         DeclareLaunchArgument('model', default_value=str(

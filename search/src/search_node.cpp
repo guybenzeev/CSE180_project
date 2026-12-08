@@ -1,6 +1,7 @@
 #include "search/demo_waypoints.hpp"
 #include "search/perception.hpp"
 #include "search/runtime_waypoints.hpp"
+#include "search/scan_localizer.hpp"
 #include "search/scan_timing.hpp"
 #include "search/track_markers.hpp"
 #include "search/waypoints.hpp"
@@ -16,9 +17,11 @@
 #include <rclcpp_action/rclcpp_action.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <sensor_msgs/msg/laser_scan.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <geometry_msgs/msg/point_stamped.hpp>
+#include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <tf2/exceptions.hpp>
 #include <tf2/LinearMath/Matrix3x3.hpp>
@@ -77,6 +80,11 @@ geometry_msgs::msg::Quaternion yaw_quaternion(double yaw)
 double yaw_of(const geometry_msgs::msg::Quaternion & q)
 {
   return std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+}
+
+Pose2 planar(const geometry_msgs::msg::Transform & transform)
+{
+  return {transform.translation.x, transform.translation.y, yaw_of(transform.rotation)};
 }
 
 std::uint32_t byte_swap(std::uint32_t value)
@@ -264,6 +272,50 @@ public:
           publish_markers();
         });
     }
+    refine_pose_ = declare_parameter("pose_refinement", std::string("none"));
+    if (refine_pose_ != "none" && refine_pose_ != "scan") {
+      throw std::invalid_argument("pose_refinement must be none or scan");
+    }
+    const auto calibration = declare_parameter("map_calibration", std::vector<double>{});
+    if (!calibration.empty()) {
+      if (calibration.size() != 18 || refine_pose_ != "scan") {
+        throw std::invalid_argument("map_calibration needs 18 values and scan pose refinement");
+      }
+      map_calibration_.emplace();
+      std::copy(calibration.begin(), calibration.end(), map_calibration_->begin());
+    }
+    if (refine_pose_ == "scan") {
+      occupancy_subscription_ = create_subscription<nav_msgs::msg::OccupancyGrid>(
+        "/map", rclcpp::QoS(1).reliable().transient_local(),
+        [this](nav_msgs::msg::OccupancyGrid::ConstSharedPtr message) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          if (localizer_) {return;}
+          const auto & info = message->info;
+          if (std::abs(yaw_of(info.origin.orientation)) > 1e-6) {
+            RCLCPP_WARN(get_logger(), "Scan pose refinement needs an unrotated map; using AMCL poses");
+            return;
+          }
+          std::vector<bool> occupied(message->data.size());
+          std::transform(message->data.begin(), message->data.end(), occupied.begin(),
+            [](auto cell) {return cell >= 65;});
+          try {
+            localizer_.emplace(DistanceField(occupied, info.width, info.height, info.resolution,
+              info.origin.position.x, info.origin.position.y));
+            RCLCPP_INFO(get_logger(), "Scan pose refinement ready");
+          } catch (const std::invalid_argument & error) {
+            RCLCPP_WARN(get_logger(), "Using AMCL poses: %s", error.what());
+          }
+        });
+      scan_subscription_ = create_subscription<sensor_msgs::msg::LaserScan>(
+        "/scan", sensor_qos, [this](sensor_msgs::msg::LaserScan::ConstSharedPtr message) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          scans_.push_back(std::move(message));
+          if (scans_.size() > 20) {scans_.pop_front();}
+          process_scans();
+        });
+      initial_pose_publisher_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(
+        "/initialpose", rclcpp::QoS(1).reliable());
+    }
     publish_markers();
     processing_timer_ = create_wall_timer(
       std::chrono::milliseconds(50), std::bind(&SearchNode::process_pending, this));
@@ -431,9 +483,105 @@ private:
     return TrackStore(gate, options);
   }
 
+  // Align queued scans once their odometry transform is available.
+  void process_scans()
+  {
+    while (localizer_ && !scans_.empty()) {
+      const auto & scan = *scans_.front();
+      const rclcpp::Time stamp(scan.header.stamp);
+      geometry_msgs::msg::TransformStamped odom, laser, amcl;
+      try {
+        odom = tf_buffer_.lookupTransform("odom", "base_link", stamp);
+        laser = tf_buffer_.lookupTransform("base_link", scan.header.frame_id, stamp);
+        amcl = tf_buffer_.lookupTransform("map", "odom", tf2::TimePointZero);
+      } catch (const tf2::TransformException &) {
+        return;
+      }
+      std::vector<Point2> points;
+      const auto mount = planar(laser.transform);
+      for (std::size_t i = 0; i < scan.ranges.size(); i += 2) {
+        const double range = scan.ranges[i];
+        if (!std::isfinite(range) || range <= scan.range_min || range >= scan.range_max) {continue;}
+        const double angle = scan.angle_min + i * static_cast<double>(scan.angle_increment);
+        const auto point = compose(mount, {range * std::cos(angle), range * std::sin(angle), 0.0});
+        points.push_back({point.x, point.y});
+      }
+      localizer_->update(
+        stamp.nanoseconds(), planar(odom.transform), planar(amcl.transform), points);
+      scans_.pop_front();
+    }
+  }
+
+  // Map pose of the camera at acquisition: scan-refined map -> odom when it is
+  // available, chained with the odometry transform at the image timestamp.
+  // Returns nothing while a scan bracketing the image is still expected.
+  std::optional<geometry_msgs::msg::TransformStamped> camera_transform(
+    const std_msgs::msg::Header & header, SteadyClock::time_point received)
+  {
+    const rclcpp::Time stamp(header.stamp);
+    if (localizer_) {
+      if (localizer_->latest_stamp() < stamp.nanoseconds() &&
+        SteadyClock::now() - received < 500ms)
+      {
+        return std::nullopt;
+      }
+      if (auto correction = localizer_->correction(stamp.nanoseconds(), 200000000)) {
+        if (map_calibration_) {
+          const auto base = planar(tf_buffer_.lookupTransform("odom", "base_link", stamp).transform);
+          correction = compose(
+            calibrate_pose(compose(*correction, base), *map_calibration_), inverse(base));
+        }
+        auto result = tf_buffer_.lookupTransform("odom", header.frame_id, stamp);
+        tf2::Quaternion yaw;
+        yaw.setRPY(0.0, 0.0, correction->yaw);
+        tf2::Transform odom_camera;
+        tf2::fromMsg(result.transform, odom_camera);
+        result.transform = tf2::toMsg(
+          tf2::Transform(yaw, tf2::Vector3(correction->x, correction->y, 0.0)) * odom_camera);
+        result.header.frame_id = "map";
+        ++refined_frames_;
+        return result;
+      }
+    }
+    return tf_buffer_.lookupTransform("map", header.frame_id, stamp);
+  }
+
+  // Reseed AMCL when stationary scan alignment shows it has drifted. Used only
+  // for the return leg so the physical robot ends at its starting pose.
+  bool correct_amcl()
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!localizer_ || localizer_->score() < .6) {return false;}
+    try {
+      const auto odom = tf_buffer_.lookupTransform("odom", "base_link", tf2::TimePointZero);
+      const auto base = tf_buffer_.lookupTransform("map", "base_link", tf2::TimePointZero);
+      const auto correction = localizer_->correction(
+        rclcpp::Time(odom.header.stamp).nanoseconds(), 500000000);
+      if (!correction) {return false;}
+      const auto refined = compose(*correction, planar(odom.transform));
+      const auto error = compose(inverse(refined), planar(base.transform));
+      if (std::hypot(error.x, error.y) < .15 && std::abs(error.yaw) < .05) {return false;}
+      RCLCPP_INFO(get_logger(), "Correcting AMCL drift of %.3f m, %.3f rad",
+        std::hypot(error.x, error.y), error.yaw);
+      geometry_msgs::msg::PoseWithCovarianceStamped pose;
+      pose.header.frame_id = "map";
+      pose.header.stamp = odom.header.stamp;
+      pose.pose.pose.position.x = refined.x;
+      pose.pose.pose.position.y = refined.y;
+      pose.pose.pose.orientation = yaw_quaternion(refined.yaw);
+      pose.pose.covariance[0] = pose.pose.covariance[7] = .0025;
+      pose.pose.covariance[35] = .0004;
+      initial_pose_publisher_->publish(pose);
+      return true;
+    } catch (const tf2::TransformException &) {
+      return false;
+    }
+  }
+
   void process_pending()
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    process_scans();
     const auto now = std::chrono::steady_clock::now();
     for (auto item = pending_.begin(); item != pending_.end();) {
       if (!item->depth) {
@@ -447,7 +595,7 @@ private:
         }
       }
       const auto outcome = item->depth ?
-        try_process(*item->message, *item->depth) : Processing::calibration;
+        try_process(*item->message, *item->depth, item->received) : Processing::calibration;
       if (outcome == Processing::complete) {
         record_completion(item->message->header, true);
         processed_frames_.insert(stamp_ns(item->message->header.stamp));
@@ -489,7 +637,7 @@ private:
 
   Processing try_process(
     const vision_msgs::msg::Detection2DArray & detections,
-    const sensor_msgs::msg::Image & depth)
+    const sensor_msgs::msg::Image & depth, SteadyClock::time_point received)
   {
     if (!camera_info_ || depth.width != camera_info_->width ||
       depth.height != camera_info_->height || depth.header.frame_id != detections.header.frame_id ||
@@ -545,9 +693,8 @@ private:
       if (std::any_of(boxes.begin(), boxes.end(),
         [](const auto & box) {return box.optical.has_value();}))
       {
-        transform = tf_buffer_.lookupTransform(
-          "map", detections.header.frame_id, rclcpp::Time(detections.header.stamp),
-          rclcpp::Duration::from_seconds(0.0));
+        transform = camera_transform(detections.header, received);
+        if (!transform) {return Processing::transform;}
         if (tracks_.uses_measurement_uncertainty() || merge_log_.is_open()) {
           tf2::Quaternion quaternion;
           tf2::fromMsg(transform->transform.rotation, quaternion);
@@ -918,6 +1065,10 @@ private:
       depth_sync_failures_, tf_failures_, input_failures_, rejected_boxes_, geometry_rejections_, queue_drops_,
       confirmed, tracks_.all().size() - confirmed - suppressed, suppressed, pending_.size(),
       tracks_.retired_ids().size());
+    if (localizer_) {
+      RCLCPP_INFO(get_logger(), "Scan pose refinement: frames=%zu score=%.3f recoveries=%zu",
+        refined_frames_, localizer_->score(), localizer_->recoveries());
+    }
   }
 
   void run_navigation()
@@ -997,7 +1148,18 @@ private:
     bool returned = false;
     if (running() && count > 0) {
       RCLCPP_INFO(get_logger(), "Returning to the saved start pose");
+      const auto relocalize = [this]() {
+          std::this_thread::sleep_for(500ms);
+          if (!correct_amcl()) {return false;}
+          std::this_thread::sleep_for(1500ms);
+          return true;
+        };
+      relocalize();
       returned = navigate_to(navigator, *start, return_motion_);
+      // Drift found on arrival means the robot stopped beside its start.
+      for (int attempt = 0; attempt < 2 && returned && running() && relocalize(); ++attempt) {
+        returned = navigate_to(navigator, *start, return_motion_);
+      }
       if (returned) {
         if (const auto pose = current_pose()) {
           RCLCPP_INFO(get_logger(), "Return offset from start: %.3f m",
@@ -1071,6 +1233,11 @@ private:
   std::deque<PendingDetection> pending_;
   sensor_msgs::msg::CameraInfo::ConstSharedPtr camera_info_;
   TrackStore tracks_;
+  std::string refine_pose_;
+  std::optional<MapCalibration> map_calibration_;
+  std::optional<ScanLocalizer> localizer_;
+  std::deque<sensor_msgs::msg::LaserScan::ConstSharedPtr> scans_;
+  std::size_t refined_frames_{};
   std::ofstream observation_log_;
   std::ofstream merge_log_;
   bool log_phases_{};
@@ -1096,6 +1263,9 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_subscription_;
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr camera_info_subscription_;
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_subscription_;
+  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr occupancy_subscription_;
+  rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_subscription_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr initial_pose_publisher_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_publisher_;
   rclcpp::TimerBase::SharedPtr processing_timer_;
   rclcpp::TimerBase::SharedPtr status_timer_;

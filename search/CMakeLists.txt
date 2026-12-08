@@ -24,7 +24,7 @@ find_package(tf2_ros REQUIRED)
 find_package(vision_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 
-add_library(search_core src/perception.cpp src/estimation.cpp)
+add_library(search_core src/perception.cpp src/estimation.cpp src/scan_localizer.cpp)
 target_include_directories(search_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -51,6 +51,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_perception search_core)
   target_include_directories(test_perception PRIVATE include)
   ament_target_dependencies(test_perception visualization_msgs)
+  ament_add_gtest(test_scan_localizer test/test_scan_localizer.cpp)
+  target_link_libraries(test_scan_localizer search_core)
 endif()
 
 ament_export_include_directories(include)

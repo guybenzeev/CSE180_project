@@ -125,7 +125,7 @@ case "$mode" in
       tracking) ;;
       refined) tracking_file=tracking_refined.yaml ;;
       experimental) tracking_file=tracking_experimental.yaml ;;
-      demo_optimized|demo_probabilistic|demo_resolved|demo_uncertainty)
+      demo_optimized|demo_probabilistic|demo_resolved|demo_uncertainty|demo_refined|demo_calibrated)
         tracking_file=tracking_experimental.yaml
         runtime_file=runtime_demo_optimized.yaml
         profile_args=(route_plan:=demo_optimized detector_inference_worker:=true
@@ -133,9 +133,13 @@ case "$mode" in
         case "$profile" in
           demo_probabilistic) profile_args+=(viewpoint_assessment:=angular_lateral) ;;
           demo_resolved) profile_args+=(viewpoint_assessment:=resolved_lateral) ;;
-          demo_uncertainty)
+          demo_uncertainty|demo_refined|demo_calibrated)
             profile_args+=(viewpoint_assessment:=resolved_lateral
               single_view_assessment:=range angular_uncertainty:=grouped)
+            ;;&
+          demo_refined|demo_calibrated) profile_args+=(pose_refinement:=scan) ;;&
+          demo_calibrated)
+            profile_args+=("calibration_config:=$(ros2 pkg prefix --share search)/config/calibration_warehouse.yaml")
             ;;
         esac
         ;;
