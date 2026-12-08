@@ -579,6 +579,21 @@ bash tools/warehouse.sh full profile:=suppression \
 
 Offline replay is not claimed as live validation.
 
+### Probabilistic estimation replay
+
+The optimized practice and seed-789 captures reproduced 4 and 20 live reports.
+Geometric viewpoint assessment reduced those totals to 3 and 17 with 3/3 and
+13/13 one-to-one matches at 0.50 m. The assessment requires a change in
+camera-to-person bearing and credits sufficient lateral displacement at smaller
+angles. The strict angle-only trial missed a distant controlled person.
+
+`demo_probabilistic` uses geometric viewpoint assessment and uniform position
+updates on the optimized route. Covariance-weighted and correlation-aware
+fusion are available as experiments. The replay evidence supports the
+viewpoint change, and `demo_optimized` remains the live-validated demo choice
+pending a live comparison. See the [ablation, calibration and command
+reference](probabilistic_estimation.md).
+
 ### Final CSE180 compliance audit
 
 | Assignment requirement | Implementation location | Status | Supporting evidence | Limitation / outstanding validation |

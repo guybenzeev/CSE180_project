@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
@@ -72,6 +73,24 @@ struct DepthQuality
   std::optional<double> depth;
 };
 
+struct HorizontalProjection
+{
+  // First two rows of R J, in metres per pixel, pixel and metre respectively.
+  std::array<double, 3> x{};
+  std::array<double, 3> y{};
+  std::size_t image_width{};
+  std::size_t image_height{};
+
+  bool valid() const;
+};
+
+struct CovarianceXY
+{
+  double xx{};
+  double xy{};
+  double yy{};
+};
+
 struct Observation
 {
   Point3 position;
@@ -82,9 +101,12 @@ struct Observation
   Point3 camera_position;
   double projected_width{};
   double projected_height{};
+  std::optional<HorizontalProjection> projection{};
 };
 
 enum class Weighting {uniform, depth_quality, depth_confidence};
+enum class Estimation {average, kalman, viewpoint_kalman};
+enum class ViewpointAssessment {legacy, angular, angular_lateral};
 
 struct EvidenceConfirmation
 {
@@ -128,6 +150,16 @@ struct TrackingOptions
   std::size_t revisable_fragment_evidence{};
   EvidenceConfirmation confirmation{};
   SecondarySuppression suppression{};
+  ViewpointAssessment viewpoint_assessment{ViewpointAssessment::legacy};
+  Estimation estimation{Estimation::average};
+};
+
+struct ViewpointEstimate
+{
+  std::optional<double> bearing;
+  CovarianceXY information;
+  std::array<double, 2> information_position{};
+  std::size_t observations{};
 };
 
 struct Track
@@ -140,6 +172,8 @@ struct Track
   std::vector<Point3> merge_anchors;
   std::vector<std::size_t> members;
   std::unordered_map<std::size_t, std::set<std::int64_t>> simultaneous;
+  std::optional<CovarianceXY> covariance;
+  std::vector<ViewpointEstimate> viewpoints;
 };
 
 struct MergeAssessment
@@ -185,6 +219,17 @@ DepthQuality measure_depth(
 std::optional<Point3> project_pixel(
   double u, double v, double depth, const CameraModel & camera);
 
+HorizontalProjection horizontal_projection(
+  const CameraModel & camera, double u, double v, double depth,
+  const std::array<double, 3> & map_x, const std::array<double, 3> & map_y);
+
+std::optional<HorizontalProjection> legacy_projection(
+  const Observation & observation, std::size_t image_width, std::size_t image_height);
+
+CovarianceXY measurement_covariance(const Observation & observation);
+
+void update_position(Track & track, const Observation & observation, Estimation estimation);
+
 bool valid_person_point(const Point3 & point, double max_height);
 
 std::optional<std::size_t> closest_timestamp(
@@ -209,6 +254,7 @@ public:
   void write_merge_diagnostics(std::ostream & out, std::int64_t stamp) const;
   const std::vector<Track> & all() const {return tracks_;}
   const std::vector<std::size_t> & retired_ids() const {return retired_ids_;}
+  bool uses_covariance() const {return options_.estimation != Estimation::average;}
 
 private:
   void update(Track & track, const Observation & observation);
@@ -225,6 +271,8 @@ private:
 };
 
 Weighting parse_weighting(const std::string & name);
+Estimation parse_estimation(const std::string & name);
+ViewpointAssessment parse_viewpoint_assessment(const std::string & name);
 void write_observation(std::ostream & output, const Observation & observation);
 bool read_observation(std::istream & input, Observation & observation);
 

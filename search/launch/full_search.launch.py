@@ -35,6 +35,8 @@ def generate_launch_description():
             'autonomous': True,
             'waypoint_limit': ParameterValue(waypoint_limit, value_type=int),
             'route_plan': ParameterValue(LaunchConfiguration('route_plan'), value_type=str),
+            'viewpoint_assessment': LaunchConfiguration('viewpoint_assessment'),
+            'position_estimation': LaunchConfiguration('position_estimation'),
             'observation_log': ParameterValue(
                 LaunchConfiguration('observation_log'), value_type=str),
             'merge_diagnostic_log': ParameterValue(
@@ -45,6 +47,10 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('waypoint_limit', default_value='-1'),
         DeclareLaunchArgument('route_plan', default_value='original'),
+        DeclareLaunchArgument('viewpoint_assessment', default_value='legacy',
+                              choices=['legacy', 'angular', 'angular_lateral']),
+        DeclareLaunchArgument('position_estimation', default_value='average',
+                              choices=['average', 'kalman', 'viewpoint_kalman']),
         DeclareLaunchArgument('tracking_config', default_value=PathJoinSubstitution([
             FindPackageShare('search'), 'config', 'tracking_default.yaml'])),
         DeclareLaunchArgument('runtime_config', default_value=PathJoinSubstitution([

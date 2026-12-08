@@ -99,6 +99,126 @@ TEST(Projection, UsesPinholeCalibration)
   EXPECT_DOUBLE_EQ(point->z, 2.0);
 }
 
+TEST(Projection, PropagatesPixelAndDepthVarianceThroughMapRotation)
+{
+  const CameraModel camera{100., 100., 100., 100., 320, 240};
+  auto observation = supported_detection(5.);
+  observation.camera_position = {0., 0., 0.};
+  observation.box = {120., 110., 12., 30.};
+  observation.depth = {400, 400, 5.3, .1, 320, .03, 5.};
+  observation.projection = warehouse_search::horizontal_projection(
+    camera, 120., 110., 5., {0., 0., 1.}, {-.6, .8, 0.});
+  ASSERT_TRUE(observation.projection);
+  EXPECT_NEAR(observation.projection->x[2], 1., 1e-12);
+  EXPECT_NEAR(observation.projection->y[0], -.03, 1e-12);
+  EXPECT_NEAR(observation.projection->y[1], .04, 1e-12);
+  EXPECT_NEAR(observation.projection->y[2], -.04, 1e-12);
+
+  const auto covariance = warehouse_search::measurement_covariance(observation);
+  const double depth_variance = .02 * .02 + std::pow(1.4826 * .03, 2) + .8 * .2 * .3 * .3;
+  EXPECT_NEAR(covariance.xx, depth_variance + .26 * .26 + .01 * .01, 1e-12);
+  EXPECT_NEAR(covariance.xy, -.04 * depth_variance, 1e-12);
+  EXPECT_NEAR(covariance.yy, 64. * (.03 * .03 + .04 * .04) +
+    .04 * .04 * depth_variance + .01 * .01, 1e-12);
+  observation.confidence = .1;
+  EXPECT_DOUBLE_EQ(warehouse_search::measurement_covariance(observation).yy, covariance.yy);
+  observation.box.center_y = 15.;
+  EXPECT_GT(warehouse_search::measurement_covariance(observation).yy, covariance.yy);
+
+  std::stringstream log;
+  warehouse_search::write_observation(log, observation);
+  std::string record;
+  log >> record;
+  Observation parsed;
+  ASSERT_TRUE(warehouse_search::read_observation(log, parsed));
+  ASSERT_TRUE(parsed.projection);
+  EXPECT_EQ(parsed.projection->image_width, 320U);
+  EXPECT_EQ(parsed.projection->image_height, 240U);
+  EXPECT_NEAR(parsed.projection->y[2], observation.projection->y[2], 1e-12);
+}
+
+TEST(Estimation, StaticKalmanMatchesIndependentGaussianFusion)
+{
+  warehouse_search::TrackingOptions options;
+  options.estimation = warehouse_search::Estimation::kalman;
+  TrackStore tracks(.6, options);
+  tracks.add_frame(1, {supported_detection(0.)});
+  tracks.add_frame(2, {supported_detection(.4)});
+  ASSERT_EQ(tracks.all().size(), 1U);
+  const auto & track = tracks.all().front();
+  ASSERT_TRUE(track.covariance);
+  EXPECT_NEAR(track.mean.x, .2, 1e-12);
+  EXPECT_NEAR(track.covariance->xx, .125, 1e-12);
+  EXPECT_NEAR(track.covariance->yy, .125, 1e-12);
+  EXPECT_DOUBLE_EQ(track.covariance->xy, 0.);
+  EXPECT_EQ(track.observations, 2U);
+}
+
+TEST(Estimation, JosephUpdateStaysPositiveDefiniteWithUnequalAxes)
+{
+  auto observation = supported_detection(9., -4., -13.);
+  const CameraModel camera{200., 200., 160., 120., 320, 240};
+  const double angle = std::sqrt(.5);
+  observation.projection = warehouse_search::horizontal_projection(camera, 160., 120., 12.,
+    {angle, 0., angle}, {-angle, 0., angle});
+  warehouse_search::Track track;
+  for (int index = 0; index < 10000; ++index) {
+    warehouse_search::update_position(track, observation, warehouse_search::Estimation::kalman);
+  }
+  ASSERT_TRUE(track.covariance);
+  const auto covariance = *track.covariance;
+  EXPECT_NEAR(track.mean.x, 9., 1e-12);
+  EXPECT_GT(covariance.xx, 0.);
+  EXPECT_GT(covariance.yy, 0.);
+  EXPECT_GT(covariance.xx * covariance.yy - covariance.xy * covariance.xy, 0.);
+}
+
+TEST(Estimation, SameBearingBurstContributesOneViewAndKeepsDetectionCounts)
+{
+  warehouse_search::TrackingOptions options;
+  options.estimation = warehouse_search::Estimation::viewpoint_kalman;
+  TrackStore tracks(.6, options);
+  for (std::int64_t stamp = 1; stamp <= 100; ++stamp) {
+    tracks.add_frame(stamp, {supported_detection(0., -4. - stamp / 100.)});
+  }
+  ASSERT_EQ(tracks.all().size(), 1U);
+  ASSERT_TRUE(tracks.all().front().covariance);
+  EXPECT_NEAR(tracks.all().front().covariance->xx, .25, 1e-12);
+  tracks.add_frame(101, {supported_detection(.4, 4.)});
+  const auto & track = tracks.all().front();
+  ASSERT_TRUE(track.covariance);
+  EXPECT_EQ(track.observations, 101U);
+  EXPECT_EQ(track.viewpoints.size(), 2U);
+  EXPECT_NEAR(track.mean.x, .2, 1e-12);
+  EXPECT_NEAR(track.covariance->xx, .125, 1e-12);
+}
+
+TEST(Estimation, PreservesGateAndCoDetectedPeopleWithUnequalSupport)
+{
+  for (auto estimation : {warehouse_search::Estimation::kalman,
+    warehouse_search::Estimation::viewpoint_kalman})
+  {
+    for (const double separation : {.35, .6, .601, 1.2}) {
+      warehouse_search::TrackingOptions options;
+      options.estimation = estimation;
+      options.separation_frames = 2;
+      TrackStore tracks(.6, options);
+      const auto first = supported_detection(0., -4., 0., 20.);
+      const auto second = supported_detection(separation, -4., 0., 60.);
+      tracks.add_frame(1, {first, second});
+      EXPECT_FALSE(tracks.is_confirmed(tracks.all().front()));
+      tracks.add_frame(2, {first, second});
+      for (std::int64_t stamp = 3; stamp <= 20; ++stamp) {tracks.add_frame(stamp, {first});}
+      ASSERT_EQ(tracks.all().size(), 2U);
+      EXPECT_TRUE(tracks.is_confirmed(tracks.all()[0]));
+      EXPECT_TRUE(tracks.is_confirmed(tracks.all()[1]));
+      EXPECT_EQ(tracks.all()[0].observations, 20U);
+      EXPECT_EQ(tracks.all()[1].observations, 2U);
+      EXPECT_NEAR(tracks.all()[1].mean.x, separation, 1e-12);
+    }
+  }
+}
+
 TEST(Timestamps, ExactPreferredAndToleranceEnforced)
 {
   const std::vector<std::int64_t> stamps{900, 1000, 1100};
@@ -572,6 +692,38 @@ TEST(Confirmation, OversizedProjectedBoxNeedsIndependentViews)
   clipped.projected_height = .6;
   tracker.add_frame(3, {clipped});
   ASSERT_EQ(tracker.all().size(), 1U);
+  EXPECT_TRUE(tracker.is_confirmed(tracker.all().front()));
+}
+
+TEST(Confirmation, RadialCameraMotionDoesNotSupplyAnIndependentView)
+{
+  auto options = suppression_options();
+  options.suppression.enabled = false;
+  options.viewpoint_assessment = warehouse_search::ViewpointAssessment::angular_lateral;
+  TrackStore tracker(.6, options);
+  auto far = supported_detection(0., -13.5, 0., 20., .7);
+  far.depth.depth = 13.5;
+  for (std::int64_t stamp = 1; stamp <= 7; ++stamp) {tracker.add_frame(stamp, {far});}
+  far.camera_position = {-12.735, .055, .25};
+  tracker.add_frame(8, {far});
+  ASSERT_EQ(tracker.all().size(), 1U);
+  EXPECT_FALSE(tracker.is_confirmed(tracker.all().front()));
+  far.camera_position = {-12.735, 1.3, .25};
+  tracker.add_frame(9, {far});
+  EXPECT_TRUE(tracker.is_confirmed(tracker.all().front()));
+}
+
+TEST(Confirmation, AngularViewsPreserveStrongSingleViewConfirmation)
+{
+  auto options = suppression_options();
+  options.suppression.enabled = false;
+  options.viewpoint_assessment = warehouse_search::ViewpointAssessment::angular_lateral;
+  TrackStore tracker(.6, options);
+  auto brief = supported_detection(0.);
+  brief.projected_height = .6;
+  tracker.add_frame(1, {brief});
+  EXPECT_FALSE(tracker.is_confirmed(tracker.all().front()));
+  tracker.add_frame(2, {brief});
   EXPECT_TRUE(tracker.is_confirmed(tracker.all().front()));
 }
 

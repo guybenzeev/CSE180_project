@@ -1,5 +1,6 @@
 #include "search/perception.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -22,7 +23,9 @@ int main(int argc, char ** argv)
       "[--support-ratio RATIO] [--distinct-frames COUNT] "
       "[--independent-bearings COUNT] [--bearing-separation-deg DEGREES] "
       "[--lateral-pixels PIXELS] [--max-suppression-radius METERS] "
-      "[--max-radial-offset METERS] [--explain] [--trace]\n";
+      "[--max-radial-offset METERS] [--viewpoints legacy|angular|angular_lateral] "
+      "[--estimation average|kalman|viewpoint_kalman] [--legacy-image-size WIDTH HEIGHT] "
+      "[--benchmark] [--explain] [--trace]\n";
     return 2;
   }
   try {
@@ -46,7 +49,8 @@ int main(int argc, char ** argv)
       options.suppression.lateral_uncertainty_pixels = 5.;
       options.suppression.maximum_support_ratio = .18;
     }
-    bool explain = false, trace = false;
+    bool explain = false, trace = false, benchmark = false;
+    std::size_t legacy_width = 0, legacy_height = 0;
     std::optional<MapBounds> map_bounds;
     for (int index = 6; index < argc; ++index) {
       const std::string argument = argv[index];
@@ -54,6 +58,15 @@ int main(int argc, char ** argv)
         explain = true;
       } else if (argument == "--trace") {
         trace = true;
+      } else if (argument == "--viewpoints" && index + 1 < argc) {
+        options.viewpoint_assessment = parse_viewpoint_assessment(argv[++index]);
+      } else if (argument == "--estimation" && index + 1 < argc) {
+        options.estimation = parse_estimation(argv[++index]);
+      } else if (argument == "--legacy-image-size" && index + 2 < argc) {
+        legacy_width = positive(argv[++index]);
+        legacy_height = positive(argv[++index]);
+      } else if (argument == "--benchmark") {
+        benchmark = true;
       } else if (argument == "--surface-to-center" && index + 1 < argc) {
         std::size_t end = 0;
         const std::string value = argv[++index];
@@ -112,6 +125,7 @@ int main(int argc, char ** argv)
     std::vector<Observation> frame;
     std::size_t line_number = 0, frames = 0, observations = 0, headers = 0;
     std::size_t promoted = 0, demoted = 0;
+    std::chrono::steady_clock::duration tracking_time{};
     std::map<std::size_t, TrackClassification> previous;
     const auto state_name = [](TrackClassification state) {
         return state == TrackClassification::confirmed ? "confirmed" :
@@ -119,11 +133,21 @@ int main(int argc, char ** argv)
       };
     const auto flush = [&]() {
         if (frame.empty()) {return;}
+        const auto start = benchmark ? std::chrono::steady_clock::now() :
+          std::chrono::steady_clock::time_point{};
         tracks.add_frame(frame.front().stamp, frame, trace ? &std::cout : nullptr);
         const auto states = tracks.classify_all();
+        if (benchmark) {tracking_time += std::chrono::steady_clock::now() - start;}
         for (std::size_t index = 0; index < tracks.all().size(); ++index) {
           const auto id = tracks.all()[index].id;
           const auto found = previous.find(id);
+          if (trace && states[index].classification == TrackClassification::confirmed &&
+            (found == previous.end() || found->second != TrackClassification::confirmed))
+          {
+            std::cout << "confirmation " << frame.front().stamp << ' ' << id <<
+              " quality_support=" << states[index].quality_support <<
+              " independent_bearings=" << states[index].independent_bearings << '\n';
+          }
           if (found != previous.end() && found->second == TrackClassification::suppressed &&
             states[index].classification == TrackClassification::confirmed) {++promoted;}
           if (found != previous.end() && found->second == TrackClassification::confirmed &&
@@ -169,6 +193,9 @@ int main(int argc, char ** argv)
       if (record != "obs" || !read_observation(input, observation)) {
         throw std::runtime_error("invalid diagnostic record at line " + std::to_string(line_number));
       }
+      if (tracks.uses_covariance() && !observation.projection) {
+        observation.projection = legacy_projection(observation, legacy_width, legacy_height);
+      }
       if (!frame.empty() && observation.stamp != frame.front().stamp) {flush();}
       frame.push_back(observation);
     }
@@ -211,11 +238,21 @@ int main(int argc, char ** argv)
       std::cout << label << " person " << track.id << ": (" <<
         track.mean.x << ", " << track.mean.y << ", " << track.mean.z << "), observations=" <<
         track.observations << '\n';
+      if (track.covariance) {
+        const auto & p = *track.covariance;
+        std::cout << std::scientific << "track_covariance " << track.id << ' ' <<
+          p.xx << ' ' << p.xy << ' ' << p.yy << ' ' << track.viewpoints.size() <<
+          std::fixed << '\n';
+      }
     }
     std::cout << "Replay: frames=" << frames << " localized=" << observations <<
       " confirmed=" << confirmed << " tentative=" << tracks.all().size() - confirmed - suppressed <<
       " suppressed=" << suppressed << " promoted=" << promoted << " demoted=" << demoted <<
       " retired=" << tracks.retired_ids().size() << '\n';
+    if (benchmark) {
+      std::cout << "Tracking milliseconds: " <<
+        std::chrono::duration<double, std::milli>(tracking_time).count() << '\n';
+    }
   } catch (const std::exception & error) {
     std::cerr << "Replay: " << error.what() << '\n';
     return 1;

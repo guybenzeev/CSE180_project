@@ -1,0 +1,97 @@
+{
+  "population": 13,
+  "source": "XY positions verified against read-only Gazebo model pose queries.",
+  "people": [
+    {
+      "name": "Person 1",
+      "xy_m": [
+        -5.5,
+        -12.0
+      ]
+    },
+    {
+      "name": "Person 2",
+      "xy_m": [
+        10.0,
+        20.0
+      ]
+    },
+    {
+      "name": "Person 3",
+      "xy_m": [
+        11.0,
+        -9.0
+      ]
+    },
+    {
+      "name": "cse180_test_person_789_001",
+      "xy_m": [
+        -4.195,
+        -21.625
+      ]
+    },
+    {
+      "name": "cse180_test_person_789_002",
+      "xy_m": [
+        0.965,
+        4.085
+      ]
+    },
+    {
+      "name": "cse180_test_person_789_003",
+      "xy_m": [
+        10.715,
+        -3.685
+      ]
+    },
+    {
+      "name": "cse180_test_person_789_004",
+      "xy_m": [
+        -6.595,
+        10.655
+      ]
+    },
+    {
+      "name": "cse180_test_person_789_005",
+      "xy_m": [
+        -14.245,
+        11.075
+      ]
+    },
+    {
+      "name": "cse180_test_person_789_006",
+      "xy_m": [
+        13.655,
+        -2.545
+      ]
+    },
+    {
+      "name": "cse180_test_person_789_007",
+      "xy_m": [
+        3.065,
+        -3.235
+      ]
+    },
+    {
+      "name": "cse180_test_person_789_008",
+      "xy_m": [
+        1.565,
+        -6.835
+      ]
+    },
+    {
+      "name": "cse180_test_person_789_009",
+      "xy_m": [
+        -11.605,
+        19.715
+      ]
+    },
+    {
+      "name": "cse180_test_person_789_010",
+      "xy_m": [
+        -11.815,
+        16.865
+      ]
+    }
+  ]
+}

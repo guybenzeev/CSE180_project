@@ -1,5 +1,20 @@
 # Secondary-track suppression checkpoint
 
+## 2026-12-07 · Probabilistic estimation
+
+- Checkpointed the existing system on GitHub at
+  `3f5283c1692bde34f213e2802b2cfde3e57640a1` and developed on
+  `probabilistic-estimation`.
+- Reproduced the practice and seed-789 optimized runs. Distant fragments
+  retained large signed lateral errors after surface correction, even with
+  tight depth bands.
+- Added geometric viewpoint corroboration, a C++ XY measurement covariance,
+  and independent and viewpoint-grouped static Kalman estimators. The angular
+  plus lateral geometry preserved controlled recall and reduced full-run
+  duplicates. The covariance variants remain experimental.
+- Added the optional geometry profile. See the [priority checkpoints, results
+  and reproducible commands](probabilistic_estimation.md).
+
 ## 2026-12-07: first live suppression follow-up
 
 - Replayed the 1,470 accepted observations in the new seed-123 capture using

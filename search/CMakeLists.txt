@@ -24,7 +24,7 @@ find_package(tf2_ros REQUIRED)
 find_package(vision_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 
-add_library(search_core src/perception.cpp)
+add_library(search_core src/perception.cpp src/estimation.cpp)
 target_include_directories(search_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)

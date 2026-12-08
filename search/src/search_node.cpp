@@ -21,6 +21,7 @@
 #include <geometry_msgs/msg/point_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <tf2/exceptions.hpp>
+#include <tf2/LinearMath/Matrix3x3.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2_ros/buffer.h>
@@ -371,6 +372,10 @@ private:
       static_cast<std::size_t>(views)};
     options.separation_frames = separate;
     options.separation_hold_frames = hold;
+    options.viewpoint_assessment = parse_viewpoint_assessment(
+      declare_parameter("viewpoint_assessment", std::string("legacy")));
+    options.estimation = parse_estimation(
+      declare_parameter("position_estimation", std::string("average")));
     options.surface_to_center_fraction = bounded_parameter(
       "surface_to_center_fraction", 0., 0., 1.);
     const auto revisable = declare_parameter("revisable_fragment_evidence", 0);
@@ -498,6 +503,8 @@ private:
     {
       Observation observation;
       std::optional<Point3> optical;
+      double u;
+      double v;
     };
     const auto timestamp = stamp_ns(detections.header.stamp);
     std::vector<MeasuredBox> boxes;
@@ -523,18 +530,24 @@ private:
       const double u = 0.5 * (region->left + region->right - 1);
       const double v = 0.5 * (region->top + region->bottom - 1);
       const auto optical = quality.depth ? project_pixel(u, v, *quality.depth, camera) : std::nullopt;
-      boxes.push_back({{{}, timestamp, *confidence, box, quality, {}}, optical});
+      boxes.push_back({{{}, timestamp, *confidence, box, quality, {}}, optical, u, v});
     }
     std::vector<Observation> observations;
     std::size_t projected = 0;
     try {
       std::optional<geometry_msgs::msg::TransformStamped> transform;
+      std::optional<tf2::Matrix3x3> rotation;
       if (std::any_of(boxes.begin(), boxes.end(),
         [](const auto & box) {return box.optical.has_value();}))
       {
         transform = tf_buffer_.lookupTransform(
           "map", detections.header.frame_id, rclcpp::Time(detections.header.stamp),
           rclcpp::Duration::from_seconds(0.0));
+        if (tracks_.uses_covariance()) {
+          tf2::Quaternion quaternion;
+          tf2::fromMsg(transform->transform.rotation, quaternion);
+          rotation.emplace(quaternion);
+        }
       }
       for (auto & box : boxes) {
         const auto & quality = box.observation.depth;
@@ -565,6 +578,12 @@ private:
         box.observation.camera_position = {camera_position.x, camera_position.y, camera_position.z};
         box.observation.projected_width = box.observation.box.width * box.optical->z / camera.fx;
         box.observation.projected_height = box.observation.box.height * box.optical->z / camera.fy;
+        if (rotation) {
+          const auto & x = (*rotation)[0];
+          const auto & y = (*rotation)[1];
+          box.observation.projection = horizontal_projection(camera, box.u, box.v, box.optical->z,
+            {x.x(), x.y(), x.z()}, {y.x(), y.y(), y.z()});
+        }
         observations.push_back(box.observation);
         if (observation_log_.is_open()) {write_observation(observation_log_, box.observation);}
       }

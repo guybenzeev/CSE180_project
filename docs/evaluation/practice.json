@@ -1,0 +1,27 @@
+{
+  "population": 3,
+  "source": "XY positions verified against read-only Gazebo model pose queries.",
+  "people": [
+    {
+      "name": "Person 1",
+      "xy_m": [
+        -5.5,
+        -12.0
+      ]
+    },
+    {
+      "name": "Person 2",
+      "xy_m": [
+        10.0,
+        20.0
+      ]
+    },
+    {
+      "name": "Person 3",
+      "xy_m": [
+        11.0,
+        -9.0
+      ]
+    }
+  ]
+}

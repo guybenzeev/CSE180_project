@@ -125,11 +125,14 @@ case "$mode" in
       tracking) ;;
       refined) tracking_file=tracking_refined.yaml ;;
       experimental) tracking_file=tracking_experimental.yaml ;;
-      demo_optimized)
+      demo_optimized|demo_probabilistic)
         tracking_file=tracking_experimental.yaml
         runtime_file=runtime_demo_optimized.yaml
         profile_args=(route_plan:=demo_optimized detector_inference_worker:=true
           detector_max_inference_hz:=5.0)
+        if [[ "$profile" == demo_probabilistic ]]; then
+          profile_args+=(viewpoint_assessment:=angular_lateral)
+        fi
         ;;
       suppression) tracking_file=tracking_suppression.yaml ;;
       suppression_v2) tracking_file=tracking_suppression_v2.yaml ;;
