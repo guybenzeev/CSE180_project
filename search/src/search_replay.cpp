@@ -23,7 +23,8 @@ int main(int argc, char ** argv)
       "[--support-ratio RATIO] [--distinct-frames COUNT] "
       "[--independent-bearings COUNT] [--bearing-separation-deg DEGREES] "
       "[--lateral-pixels PIXELS] [--max-suppression-radius METERS] "
-      "[--max-radial-offset METERS] [--viewpoints legacy|angular|angular_lateral] "
+      "[--max-radial-offset METERS] "
+      "[--viewpoints legacy|angular|angular_lateral|uncertainty_lateral|resolved_lateral|resolved] "
       "[--estimation average|kalman|viewpoint_kalman] [--legacy-image-size WIDTH HEIGHT] "
       "[--benchmark] [--explain] [--trace]\n";
     return 2;
@@ -147,6 +148,7 @@ int main(int argc, char ** argv)
             std::cout << "confirmation " << frame.front().stamp << ' ' << id <<
               " quality_support=" << states[index].quality_support <<
               " independent_bearings=" << states[index].independent_bearings << '\n';
+            tracks.write_confirmation_diagnostics(std::cout, tracks.all()[index], frame.front().stamp);
           }
           if (found != previous.end() && found->second == TrackClassification::suppressed &&
             states[index].classification == TrackClassification::confirmed) {++promoted;}
@@ -193,7 +195,7 @@ int main(int argc, char ** argv)
       if (record != "obs" || !read_observation(input, observation)) {
         throw std::runtime_error("invalid diagnostic record at line " + std::to_string(line_number));
       }
-      if (tracks.uses_covariance() && !observation.projection) {
+      if ((tracks.uses_measurement_uncertainty() || trace) && !observation.projection) {
         observation.projection = legacy_projection(observation, legacy_width, legacy_height);
       }
       if (!frame.empty() && observation.stamp != frame.front().stamp) {flush();}
@@ -217,7 +219,7 @@ int main(int argc, char ** argv)
             o.depth.total << ' ' << o.depth.median << ' ' << o.depth.mad << ' ' <<
             o.depth.selected_pixels << ' ' << o.depth.selected_mad << ' ' <<
             o.depth.depth.value_or(0.) << ' ' << o.box.center_x << ' ' << o.box.center_y << ' ' <<
-            o.box.width << ' ' << o.box.height << '\n';
+            o.box.width << ' ' << o.box.height << ' ' << o.frame_ordinal << '\n';
         }
         for (const auto & pair : track.simultaneous) {
           for (const auto stamp : pair.second) {

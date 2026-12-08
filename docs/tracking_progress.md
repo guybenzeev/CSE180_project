@@ -1,5 +1,21 @@
 # Secondary-track suppression checkpoint
 
+## 2026-12-07 · Systematic localization follow-up
+
+- Checkpointed the live-validated profile at
+  `a81837fb250cd2197700a9c9d785ab3862c7847b`. The latest 13-person run
+  reproduced 17 reports in exact replay.
+- Logged actual confirmation paths, observation IDs, covariance and geometric
+  baseline. The four suspected fragments first confirmed through geometric
+  corroboration. The older 35° bearing counter served a separate purpose.
+- The recurring fragment showed 0.66–0.69 m of signed cross-ray error across
+  two live captures. Controlled raw RGB-D gave mixed results from a
+  foreground centroid, and the phase audit found the same bias at rest.
+- The optional `demo_resolved` profile retained 92/92 matches across nine
+  full-capture replays, with 10 fewer unmatched reports. The live-validated
+  `demo_probabilistic` remains the demo recommendation. See
+  [confirmation traces, motion, and reproduction commands](systematic_localization.md).
+
 ## 2026-12-07 · Probabilistic estimation
 
 - Checkpointed the existing system on GitHub at

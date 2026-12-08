@@ -48,7 +48,7 @@ def generate_launch_description():
         DeclareLaunchArgument('waypoint_limit', default_value='-1'),
         DeclareLaunchArgument('route_plan', default_value='original'),
         DeclareLaunchArgument('viewpoint_assessment', default_value='legacy',
-                              choices=['legacy', 'angular', 'angular_lateral']),
+                              choices=['legacy', 'angular', 'angular_lateral', 'resolved_lateral']),
         DeclareLaunchArgument('position_estimation', default_value='average',
                               choices=['average', 'kalman', 'viewpoint_kalman']),
         DeclareLaunchArgument('tracking_config', default_value=PathJoinSubstitution([

@@ -198,6 +198,20 @@ CovarianceXY measurement_covariance(const Observation & observation)
   return covariance;
 }
 
+double transverse_uncertainty(const Observation & observation)
+{
+  const auto covariance = measurement_covariance(observation);
+  const double dx = observation.position.x - observation.camera_position.x;
+  const double dy = observation.position.y - observation.camera_position.y;
+  const double range = std::hypot(dx, dy);
+  if (!(range > 0.) || !std::isfinite(range)) {
+    return std::sqrt(std::max(covariance.xx, covariance.yy));
+  }
+  const Vector tangent{-dy / range, dx / range};
+  const auto product = multiply(covariance, tangent);
+  return std::sqrt(std::max(0., tangent[0] * product[0] + tangent[1] * product[1]));
+}
+
 void update_position(Track & track, const Observation & observation, Estimation estimation)
 {
   const auto covariance = measurement_covariance(observation);

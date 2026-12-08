@@ -379,7 +379,7 @@ void TrackStore::update(Track & track, const Observation & observation)
   const double importance = weight(observation);
   track.weight += importance;
   const auto ratio = importance / track.weight;
-  if (uses_covariance()) {
+  if (options_.estimation != Estimation::average) {
     update_position(track, observation, options_.estimation);
   } else {
     track.mean.x += ratio * (observation.position.x - track.mean.x);
@@ -427,6 +427,7 @@ void TrackStore::add_frame(
     for (std::size_t index = 0; index < inputs.size(); ++index) {
       auto observation = inputs[index];
       observation.stamp = timestamp;
+      observation.frame_ordinal = index;
       auto nearest = tracks_.size();
       double best = merge_distance_;
       for (std::size_t index = 0; index < tracks_.size(); ++index) {
@@ -451,6 +452,7 @@ void TrackStore::add_frame(
   for (std::size_t index = 0; index < inputs.size(); ++index) {
     auto observation = inputs[index];
     observation.stamp = timestamp;
+    observation.frame_ordinal = index;
     const bool created = matched[index] == previous_count;
     double distance = -1.;
     if (created) {matched[index] = start(observation);}
@@ -653,20 +655,33 @@ namespace
 {
 bool enough_geometric_views(
   const Point3 & mean, const std::vector<const Observation *> & observations, std::size_t minimum,
-  bool allow_lateral)
+  ViewpointAssessment assessment, double strong_consistency, ConfirmationEvidence * details)
 {
-  struct Ray {double x, y, range;};
+  struct Ray {double x, y, range, uncertainty; const Observation * observation;};
   std::vector<Ray> views;
   const double angular_cosine = std::cos(25. * std::acos(-1.) / 180.);
   constexpr double lateral_baseline = .75;
+  constexpr double normal_95_percent = 1.96;
+  const bool assess_uncertainty = assessment == ViewpointAssessment::uncertainty_lateral;
+  const bool require_resolved_vote = assessment == ViewpointAssessment::resolved ||
+    assessment == ViewpointAssessment::resolved_lateral;
   // A lateral baseline of 0.75 m at the existing 8 m reference range.
   const double lateral_cosine = 8. / std::hypot(8., lateral_baseline);
-  const auto independent = [&](const Ray & ray, const Ray & previous) {
+  const auto independent = [&](const Ray & ray, const Ray & previous) -> const char * {
+      const bool resolved_vote = std::min(ray.uncertainty, previous.uncertainty) <= strong_consistency;
+      if (assessment == ViewpointAssessment::resolved && !resolved_vote) {
+        return nullptr;
+      }
       const double dot = ray.x * previous.x + ray.y * previous.y;
-      if (dot <= angular_cosine) {return true;}
+      if (dot <= angular_cosine) {return "angular";}
+      if (assessment == ViewpointAssessment::angular || dot > lateral_cosine) {return nullptr;}
+      if (require_resolved_vote && !resolved_vote) {return nullptr;}
       const double sine = std::abs(ray.x * previous.y - ray.y * previous.x);
-      return allow_lateral && dot <= lateral_cosine &&
-             std::min(ray.range, previous.range) * sine >= lateral_baseline;
+      const double separation = std::min(ray.range, previous.range) * sine;
+      const double required = assess_uncertainty ?
+        std::max(lateral_baseline, normal_95_percent * std::hypot(ray.uncertainty, previous.uncertainty)) :
+        lateral_baseline;
+      return separation >= required ? "lateral" : nullptr;
     };
   for (const auto * observation : observations) {
     const auto & camera = observation->camera_position;
@@ -674,14 +689,30 @@ bool enough_geometric_views(
     const double y = camera.y - mean.y;
     const double range = std::hypot(x, y);
     if (!(range > 0.) || !std::isfinite(range)) {continue;}
-    const Ray ray{x / range, y / range, range};
+    const double uncertainty = (assess_uncertainty || require_resolved_vote) ?
+      transverse_uncertainty(*observation) : 0.;
+    const Ray ray{x / range, y / range, range, uncertainty, observation};
     const auto differs = [&](const Ray & previous) {return independent(ray, previous);};
     if (minimum == 2) {
-      if (std::any_of(views.begin(), views.end(), differs)) {return true;}
+      for (const auto & previous : views) {
+        if (const auto geometry = independent(ray, previous)) {
+          if (details) {
+            details->viewpoints = {previous.observation, observation};
+            details->geometry = geometry;
+          }
+          return true;
+        }
+      }
       views.push_back(ray);
     } else if (std::all_of(views.begin(), views.end(), differs)) {
       views.push_back(ray);
-      if (views.size() >= minimum) {return true;}
+      if (views.size() >= minimum) {
+        if (details) {
+          for (const auto & view : views) {details->viewpoints.push_back(view.observation);}
+          details->geometry = "pairwise";
+        }
+        return true;
+      }
     }
   }
   return false;
@@ -689,27 +720,34 @@ bool enough_geometric_views(
 
 bool enough_views(
   const Point3 & mean, const std::vector<const Observation *> & observations, std::size_t minimum,
-  ViewpointAssessment assessment)
+  ViewpointAssessment assessment, double strong_consistency, ConfirmationEvidence * details)
 {
   if (minimum == 1) {return !observations.empty();}
   if (assessment != ViewpointAssessment::legacy) {
     return enough_geometric_views(
-      mean, observations, minimum, assessment == ViewpointAssessment::angular_lateral);
+      mean, observations, minimum, assessment, strong_consistency, details);
   }
-  std::vector<Point3> views;
+  std::vector<const Observation *> views;
   const auto bearing = [&](const Point3 & camera) {
       return std::atan2(camera.y - mean.y, camera.x - mean.x);
     };
   for (const auto * observation : observations) {
     const auto & camera = observation->camera_position;
-    if (std::all_of(views.begin(), views.end(), [&](const auto & previous) {
-        return horizontal_distance(camera, previous) >= .75 ||
-               std::abs(std::remainder(bearing(camera) - bearing(previous), 2 * std::acos(-1))) >=
+    if (std::all_of(views.begin(), views.end(), [&](const auto * previous) {
+        return horizontal_distance(camera, previous->camera_position) >= .75 ||
+               std::abs(std::remainder(bearing(camera) - bearing(previous->camera_position),
+                 2 * std::acos(-1))) >=
                25 * std::acos(-1) / 180;
       }))
     {
-      views.push_back(camera);
-      if (views.size() >= minimum) {return true;}
+      views.push_back(observation);
+      if (views.size() >= minimum) {
+        if (details) {
+          details->viewpoints = std::move(views);
+          details->geometry = "legacy";
+        }
+        return true;
+      }
     }
   }
   return false;
@@ -802,22 +840,31 @@ bool predominantly_lateral(
 
 }  // namespace
 
-bool TrackStore::meets_confirmation(const Track & track) const
+const char * TrackStore::confirmation_reason(const Track & track, ConfirmationEvidence * details) const
 {
   const auto & criteria = options_.confirmation;
+  const auto accept = [&](const char * reason, const std::vector<const Observation *> & votes) {
+      if (details) {details->qualifying = votes;}
+      return reason;
+    };
+  const auto views = [&](const auto & votes) {
+      return enough_views(track.mean, votes, options_.minimum_views,
+        options_.viewpoint_assessment, criteria.strong_consistency_m, details);
+    };
   if (!criteria.enabled) {
-    if (track.observations < options_.confirmation_count) {return false;}
-    if (options_.minimum_views == 1) {return true;}
+    if (track.observations < options_.confirmation_count) {return nullptr;}
+    if (options_.minimum_views == 1 && !details) {return "count";}
     std::vector<const Observation *> votes;
     for (const auto & entry : track.evidence) {votes.push_back(&entry.second);}
-    return enough_views(track.mean, votes, options_.minimum_views, options_.viewpoint_assessment);
+    return views(votes) ? accept("count", votes) : nullptr;
   }
 
   if (track.observations < std::min(options_.confirmation_count, criteria.strong_count)) {
-    return false;
+    return nullptr;
   }
   std::vector<const Observation *> votes;
   std::vector<const Observation *> strong_votes, persistent_votes;
+  std::vector<const Observation *> single_strong, single_persistent;
   std::size_t near_strong = 0, near_persistent = 0;
   for (const auto & entry : track.evidence) {
     const auto & observation = entry.second;
@@ -839,26 +886,70 @@ bool TrackStore::meets_confirmation(const Track & track) const
         observation.projected_height <= criteria.single_view_max_projected_height_m;
       if (observation.confidence >= criteria.strong_confidence) {
         near_strong += single_view_quality;
-        if (near_strong >= criteria.strong_count) {return true;}
+        if (single_view_quality && details) {single_strong.push_back(&observation);}
+        if (near_strong >= criteria.strong_count) {return accept("single_strong", single_strong);}
         strong_votes.push_back(&observation);
       }
       if (observation.confidence >= criteria.persistent_confidence) {
         near_persistent += single_view_quality;
-        if (near_persistent >= options_.confirmation_count) {return true;}
+        if (single_view_quality && details) {single_persistent.push_back(&observation);}
+        if (near_persistent >= options_.confirmation_count) {
+          return accept("single_persistent", single_persistent);
+        }
         persistent_votes.push_back(&observation);
       }
     }
   }
-  if ((strong_votes.size() >= criteria.strong_count &&
-    enough_views(track.mean, strong_votes, options_.minimum_views, options_.viewpoint_assessment)) ||
-    (persistent_votes.size() >= options_.confirmation_count &&
-    enough_views(track.mean, persistent_votes, options_.minimum_views,
-      options_.viewpoint_assessment)))
-  {
-    return true;
+  if (strong_votes.size() >= criteria.strong_count && views(strong_votes)) {
+    return accept("strong_views", strong_votes);
   }
-  return votes.size() >= options_.confirmation_count &&
-         enough_views(track.mean, votes, options_.minimum_views, options_.viewpoint_assessment);
+  if (persistent_votes.size() >= options_.confirmation_count && views(persistent_votes)) {
+    return accept("persistent_views", persistent_votes);
+  }
+  return votes.size() >= options_.confirmation_count && views(votes) ?
+    accept("ordinary_views", votes) : nullptr;
+}
+
+void TrackStore::write_confirmation_diagnostics(
+  std::ostream & out, const Track & track, std::int64_t stamp) const
+{
+  ConfirmationEvidence details;
+  const auto reason = confirmation_reason(track, &details);
+  if (!reason) {return;}
+  out << "confirmation_decision " << stamp << ' ' << track.id << " reason=" << reason <<
+    " geometry=" << details.geometry << " qualifying=" << details.qualifying.size() <<
+    " viewpoint_witnesses=" << details.viewpoints.size() << '\n';
+  if (details.viewpoints.size() == 2) {
+    const auto & first = details.viewpoints[0]->camera_position;
+    const auto & second = details.viewpoints[1]->camera_position;
+    const double first_bearing = std::atan2(first.y - track.mean.y, first.x - track.mean.x);
+    const double second_bearing = std::atan2(second.y - track.mean.y, second.x - track.mean.x);
+    const double pi = std::acos(-1.);
+    const double angle = std::abs(std::remainder(first_bearing - second_bearing, 2. * pi));
+    out << "confirmation_baseline " << stamp << ' ' << track.id <<
+      " bearing_change_deg=" << angle * 180. / pi <<
+      " lateral_m=" << std::min(horizontal_distance(first, track.mean),
+      horizontal_distance(second, track.mean)) * std::sin(angle) <<
+      " translation_m=" << horizontal_distance(first, second) << '\n';
+  }
+  for (const auto * observation : details.qualifying) {
+    const auto covariance = measurement_covariance(*observation);
+    const auto & depth = observation->depth;
+    const double x = observation->camera_position.x - track.mean.x;
+    const double y = observation->camera_position.y - track.mean.y;
+    out << "confirmation_vote " << stamp << ' ' << track.id << ' ' << observation->stamp << ' ' <<
+      observation->frame_ordinal << " depth_m=" << depth.depth.value_or(0.) <<
+      " confidence=" << observation->confidence << " selected_mad_m=" << depth.selected_mad <<
+      " selected_pixels=" << depth.selected_pixels << " sampled_pixels=" << depth.total <<
+      " box_width_px=" << observation->box.width << " covariance_xx=" << covariance.xx <<
+      " covariance_xy=" << covariance.xy << " covariance_yy=" << covariance.yy <<
+      " transverse_sigma_m=" << transverse_uncertainty(*observation) <<
+      " bearing_deg=" << std::atan2(y, x) * 180. / std::acos(-1.) <<
+      " range_m=" << std::hypot(x, y) << " position_residual_m=" <<
+      horizontal_distance(observation->position, track.mean) << " viewpoint_witness=" <<
+      (std::find(details.viewpoints.begin(), details.viewpoints.end(), observation) !=
+        details.viewpoints.end()) << '\n';
+  }
 }
 
 std::vector<ClassificationAssessment> TrackStore::classify_all() const
@@ -880,7 +971,7 @@ std::vector<ClassificationAssessment> TrackStore::classify_all() const
     if (adaptive) {qualified[index] = std::move(votes);}
     if (map_bounds_ && !map_bounds_->contains(tracks_[index].mean)) {
       result[index].reason = "outside_map_bounds";
-    } else if (meets_confirmation(tracks_[index])) {
+    } else if (confirmation_reason(tracks_[index])) {
       candidates.push_back(index);
     }
   }
@@ -978,7 +1069,10 @@ ViewpointAssessment parse_viewpoint_assessment(const std::string & name)
   if (name == "legacy") {return ViewpointAssessment::legacy;}
   if (name == "angular") {return ViewpointAssessment::angular;}
   if (name == "angular_lateral") {return ViewpointAssessment::angular_lateral;}
-  throw std::invalid_argument("viewpoint assessment must be legacy, angular, or angular_lateral");
+  if (name == "uncertainty_lateral") {return ViewpointAssessment::uncertainty_lateral;}
+  if (name == "resolved_lateral") {return ViewpointAssessment::resolved_lateral;}
+  if (name == "resolved") {return ViewpointAssessment::resolved;}
+  throw std::invalid_argument("invalid viewpoint assessment: " + name);
 }
 
 void write_observation(std::ostream & out, const Observation & o)

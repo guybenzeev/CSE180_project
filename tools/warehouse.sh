@@ -125,14 +125,15 @@ case "$mode" in
       tracking) ;;
       refined) tracking_file=tracking_refined.yaml ;;
       experimental) tracking_file=tracking_experimental.yaml ;;
-      demo_optimized|demo_probabilistic)
+      demo_optimized|demo_probabilistic|demo_resolved)
         tracking_file=tracking_experimental.yaml
         runtime_file=runtime_demo_optimized.yaml
         profile_args=(route_plan:=demo_optimized detector_inference_worker:=true
           detector_max_inference_hz:=5.0)
-        if [[ "$profile" == demo_probabilistic ]]; then
-          profile_args+=(viewpoint_assessment:=angular_lateral)
-        fi
+        case "$profile" in
+          demo_probabilistic) profile_args+=(viewpoint_assessment:=angular_lateral) ;;
+          demo_resolved) profile_args+=(viewpoint_assessment:=resolved_lateral) ;;
+        esac
         ;;
       suppression) tracking_file=tracking_suppression.yaml ;;
       suppression_v2) tracking_file=tracking_suppression_v2.yaml ;;
@@ -153,13 +154,21 @@ case "$mode" in
     source_overlay
     exec ros2 launch search search.launch.py use_sim_time:=true autonomous:=false "$@"
     ;;
+  record-rgbd)
+    if [[ $# -ne 1 || -e "$1" ]]; then
+      echo "Usage: bash tools/warehouse.sh record-rgbd NEW_BAG_DIRECTORY" >&2
+      exit 2
+    fi
+    exec ros2 bag record -s mcap -o "$1" --topics /rgbd_camera/image /rgbd_camera/depth_image \
+      /rgbd_camera/camera_info /person_detections /tf /tf_static /odom /clock /amcl_pose
+    ;;
   rviz)
     source_overlay
     exec rviz2 -d "$(ros2 pkg prefix --share search)/rviz/found_people.rviz" \
       --ros-args -p use_sim_time:=true "$@"
     ;;
   *)
-    echo "Usage: bash tools/warehouse.sh {setup|build|test|sim|full|demo|detector|perception|rviz}" >&2
+    echo "Usage: bash tools/warehouse.sh {setup|build|test|sim|full|demo|detector|perception|record-rgbd|rviz}" >&2
     exit 2
     ;;
 esac

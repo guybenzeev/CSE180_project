@@ -154,6 +154,7 @@ public:
       merge_log_.open(merge_path, std::ios::out | std::ios::app);
       if (!merge_log_) {throw std::runtime_error("could not open merge_diagnostic_log: " + merge_path);}
       merge_log_ << "# warehouse-merge-audit-v1\n" << std::setprecision(9);
+      log_phases_ = true;
     }
     max_person_height_ = bounded_parameter("max_person_height_m", 2.3, 1.0, 10.0);
     dwell_seconds_ = bounded_parameter("observation_dwell_sec", 2.0, 0.1, 30.0);
@@ -543,7 +544,7 @@ private:
         transform = tf_buffer_.lookupTransform(
           "map", detections.header.frame_id, rclcpp::Time(detections.header.stamp),
           rclcpp::Duration::from_seconds(0.0));
-        if (tracks_.uses_covariance()) {
+        if (tracks_.uses_measurement_uncertainty() || merge_log_.is_open()) {
           tf2::Quaternion quaternion;
           tf2::fromMsg(transform->transform.rotation, quaternion);
           rotation.emplace(quaternion);
@@ -601,12 +602,12 @@ private:
     rejected_boxes_ += detections.detections.size() - projected;
     if (!observations.empty()) {
       tracks_.add_frame(timestamp, observations);
-      publish_markers();
+      publish_markers(timestamp);
     }
     return Processing::complete;
   }
 
-  void publish_markers()
+  void publish_markers(std::optional<std::int64_t> acquisition_stamp = std::nullopt)
   {
     visualization_msgs::msg::MarkerArray output;
     for (const auto id : tracks_.retired_ids()) {
@@ -620,6 +621,13 @@ private:
       const bool confirmed = assessment.classification == TrackClassification::confirmed;
       const bool suppressed = assessment.classification == TrackClassification::suppressed;
       const auto prior = published_states_.find(track.id);
+      if (merge_log_.is_open() && confirmed &&
+        (prior == published_states_.end() || prior->second != TrackClassification::confirmed))
+      {
+        tracks_.write_confirmation_diagnostics(
+          merge_log_, track, acquisition_stamp.value_or(now().nanoseconds()));
+        merge_log_.flush();
+      }
       if (merge_log_.is_open() && prior != published_states_.end() &&
         prior->second != assessment.classification &&
         (prior->second == TrackClassification::suppressed || suppressed))
@@ -735,14 +743,20 @@ private:
   };
 
   template<typename Operation>
-  auto timed(Timing & total, Operation operation)
+  auto timed(Timing & total, Operation operation, const char * phase = nullptr)
   {
     const auto sim = now();
     const auto wall = SteadyClock::now();
     const auto result = operation();
-    total.sim += (now() - sim).seconds();
+    const auto end = now();
+    total.sim += (end - sim).seconds();
     total.wall += std::chrono::duration<double>(SteadyClock::now() - wall).count();
     ++total.calls;
+    if (phase && log_phases_) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      merge_log_ << "acquisition_phase " << sim.nanoseconds() << ' ' << end.nanoseconds() <<
+        ' ' << phase << '\n';
+    }
     return result;
   }
 
@@ -752,7 +766,7 @@ private:
   {
     for (int attempt = 0; attempt <= navigation_retries_ && running(); ++attempt) {
       const bool accepted = timed(action_dispatch_, start);
-      if (accepted && timed(motion, [&]() {return wait_for_task(navigator, timeout);}))
+      if (accepted && timed(motion, [&]() {return wait_for_task(navigator, timeout);}, label))
       {
         return true;
       }
@@ -802,7 +816,7 @@ private:
   {
     const auto first = now() + rclcpp::Duration::from_seconds(settling_seconds_);
     const auto deadline = SteadyClock::now() + 45s;
-    if (!timed(settling_, [&]() {return wait_until(first, deadline);})) {return false;}
+    if (!timed(settling_, [&]() {return wait_until(first, deadline);}, "settle")) {return false;}
     return timed(observation_, [&]() {
       const auto target = first + rclcpp::Duration::from_seconds(dwell_seconds_);
       const auto last = first + rclcpp::Duration::from_seconds(
@@ -839,7 +853,7 @@ private:
         std::this_thread::sleep_for(25ms);
       }
       return false;
-    });
+    }, "observe");
   }
 
   std::vector<bool> observe_sweep(Navigator & navigator, const std::vector<double> & headings)
@@ -1055,6 +1069,7 @@ private:
   TrackStore tracks_;
   std::ofstream observation_log_;
   std::ofstream merge_log_;
+  bool log_phases_{};
   std::map<std::size_t, TrackClassification> published_states_;
   bool finished_{};
   bool map_bounds_received_{};

@@ -35,7 +35,7 @@ VARIANTS = (
     ("depth_confidence", "depth_confidence", "legacy", "average"),
 )
 COMMON = (
-    "--surface-to-center", ".31", "--revisable-fragments", "5",
+    "--revisable-fragments", "5",
     "--single-view-max-depth", "8", "--single-view-max-height", "3",
     "--map-bounds", "-15.1", "-25", "0", "30.1799993254", "50.2199988782",
     "--legacy-image-size", "320", "240",
@@ -87,6 +87,8 @@ def main():
     parser.add_argument("--runtime", type=Path, default=Path(".cse180-runtime"))
     parser.add_argument("--manifests", type=Path, default=Path("docs/evaluation"))
     parser.add_argument("--repetitions", type=int, default=5)
+    parser.add_argument("--seed789-recording", type=Path,
+                        help="add a 13-person seed-789 capture and the measurement-quality ablations")
     args = parser.parse_args()
     if args.repetitions < 1:
         parser.error("--repetitions must be positive")
@@ -99,16 +101,27 @@ def main():
         if not len(truth) == len({tuple(person["xy_m"]) for person in truth}) == population:
             raise ValueError(f"expected {population} unique positions in {manifest}")
         captures[name] = (runs / f"{name}.observations", truth)
+    variants = [(name, weighting, viewpoints, estimation, ".31")
+                for name, weighting, viewpoints, estimation in VARIANTS]
+    if args.seed789_recording:
+        _, truth = captures["pilot-seed789-optimized"]
+        captures[args.seed789_recording.stem] = (args.seed789_recording, truth)
+        variants.extend((
+            ("uncertainty_lateral", "uniform", "uncertainty_lateral", "average", ".31"),
+            ("resolved_lateral", "uniform", "resolved_lateral", "average", ".31"),
+            ("resolved", "uniform", "resolved", "average", ".31"),
+            ("no_surface_shift", "uniform", "angular_lateral", "average", "0"),
+        ))
     for label, file, points in CONTROLLED:
         captures[label] = (runs / file, [{"name": str(i), "xy_m": xy} for i, xy in enumerate(points)])
 
     results = {}
     for name, (capture, truth) in captures.items():
         results[name] = {}
-        for variant, weighting, viewpoints, estimation in VARIANTS:
+        for variant, weighting, viewpoints, estimation, shift in variants:
             command = [str(args.replay.resolve()), str(capture), "evidence", "5", weighting, "2",
                        *COMMON, "--viewpoints", viewpoints, "--estimation", estimation,
-                       "--benchmark"]
+                       "--surface-to-center", shift, "--benchmark"]
             times = []
             for _ in range(args.repetitions):
                 output = subprocess.check_output(command, text=True)

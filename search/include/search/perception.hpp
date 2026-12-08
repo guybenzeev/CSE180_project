@@ -102,11 +102,15 @@ struct Observation
   double projected_width{};
   double projected_height{};
   std::optional<HorizontalProjection> projection{};
+  std::size_t frame_ordinal{};
 };
 
 enum class Weighting {uniform, depth_quality, depth_confidence};
 enum class Estimation {average, kalman, viewpoint_kalman};
-enum class ViewpointAssessment {legacy, angular, angular_lateral};
+enum class ViewpointAssessment
+{
+  legacy, angular, angular_lateral, uncertainty_lateral, resolved_lateral, resolved
+};
 
 struct EvidenceConfirmation
 {
@@ -202,6 +206,13 @@ struct ClassificationAssessment
   const char * reason{"confirmation_evidence"};
 };
 
+struct ConfirmationEvidence
+{
+  std::vector<const Observation *> qualifying;
+  std::vector<const Observation *> viewpoints;
+  const char * geometry{"none"};
+};
+
 std::optional<PixelRegion> central_region(
   const BoundingBox & box, std::size_t image_width, std::size_t image_height,
   double central_fraction);
@@ -227,6 +238,7 @@ std::optional<HorizontalProjection> legacy_projection(
   const Observation & observation, std::size_t image_width, std::size_t image_height);
 
 CovarianceXY measurement_covariance(const Observation & observation);
+double transverse_uncertainty(const Observation & observation);
 
 void update_position(Track & track, const Observation & observation, Estimation estimation);
 
@@ -252,15 +264,24 @@ public:
   std::vector<ClassificationAssessment> classify_all() const;
   MergeAssessment assess_merge(const Track & first, const Track & second) const;
   void write_merge_diagnostics(std::ostream & out, std::int64_t stamp) const;
+  void write_confirmation_diagnostics(
+    std::ostream & out, const Track & track, std::int64_t stamp) const;
   const std::vector<Track> & all() const {return tracks_;}
   const std::vector<std::size_t> & retired_ids() const {return retired_ids_;}
-  bool uses_covariance() const {return options_.estimation != Estimation::average;}
+  bool uses_measurement_uncertainty() const
+  {
+    return options_.estimation != Estimation::average ||
+           options_.viewpoint_assessment == ViewpointAssessment::uncertainty_lateral ||
+           options_.viewpoint_assessment == ViewpointAssessment::resolved_lateral ||
+           options_.viewpoint_assessment == ViewpointAssessment::resolved;
+  }
 
 private:
   void update(Track & track, const Observation & observation);
   std::size_t start(const Observation & observation);
   double weight(const Observation & observation) const;
-  bool meets_confirmation(const Track & track) const;
+  const char * confirmation_reason(
+    const Track & track, ConfirmationEvidence * details = nullptr) const;
   double merge_distance_;
   TrackingOptions options_;
   std::optional<MapBounds> map_bounds_;

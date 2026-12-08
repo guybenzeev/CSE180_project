@@ -727,6 +727,61 @@ TEST(Confirmation, AngularViewsPreserveStrongSingleViewConfirmation)
   EXPECT_TRUE(tracker.is_confirmed(tracker.all().front()));
 }
 
+TEST(Confirmation, AuditIdentifiesActualViewpointWitnessesBelowBearingGroupThreshold)
+{
+  auto options = suppression_options();
+  options.suppression.enabled = false;
+  options.viewpoint_assessment = warehouse_search::ViewpointAssessment::angular_lateral;
+  TrackStore tracker(.6, options);
+  auto distant = supported_detection(0., -9., 0., 100., .62);
+  distant.depth.depth = 9.;
+  for (std::int64_t stamp = 1; stamp <= 4; ++stamp) {tracker.add_frame(stamp, {distant});}
+  distant.camera_position.y = 4.8;
+  tracker.add_frame(5, {distant});
+  ASSERT_EQ(tracker.all().size(), 1U);
+  ASSERT_TRUE(tracker.is_confirmed(tracker.all().front()));
+  EXPECT_EQ(tracker.classify(tracker.all().front()).independent_bearings, 1U);
+  std::ostringstream log;
+  tracker.write_confirmation_diagnostics(log, tracker.all().front(), 5);
+  const auto text = log.str();
+  EXPECT_NE(text.find("reason=ordinary_views geometry=angular qualifying=5 viewpoint_witnesses=2"),
+    std::string::npos);
+  EXPECT_NE(text.find("confirmation_vote 5 0 1 0 depth_m=9"), std::string::npos);
+  EXPECT_NE(text.find("confirmation_vote 5 0 5 0 depth_m=9"), std::string::npos);
+  EXPECT_NE(text.find("confirmation_baseline 5 0 bearing_change_deg="), std::string::npos);
+}
+
+TEST(Confirmation, ResolvedLateralEvidenceRetainsWidelySeparatedDistantViews)
+{
+  auto options = suppression_options();
+  options.suppression.enabled = false;
+  options.viewpoint_assessment = warehouse_search::ViewpointAssessment::resolved_lateral;
+  auto far = supported_detection(0., -12., 0., 160., .62);
+  far.box.width = 8.;
+  far.depth.depth = 12.;
+  far.projection = warehouse_search::legacy_projection(far, 320, 240);
+  auto moved = far;
+  moved.camera_position.y = 2.;
+  moved.projection = warehouse_search::legacy_projection(moved, 320, 240);
+  TrackStore lateral(.6, options);
+  for (std::int64_t stamp = 1; stamp <= 4; ++stamp) {lateral.add_frame(stamp, {far});}
+  lateral.add_frame(5, {moved});
+  EXPECT_FALSE(lateral.is_confirmed(lateral.all().front()));
+  auto near = supported_detection(0., -5., 1., 160., .62);
+  near.box.width = 22.;
+  near.depth.depth = 5.;
+  near.projection = warehouse_search::legacy_projection(near, 320, 240);
+  lateral.add_frame(6, {near});
+  EXPECT_TRUE(lateral.is_confirmed(lateral.all().front()));
+
+  TrackStore wide(.6, options);
+  for (std::int64_t stamp = 1; stamp <= 4; ++stamp) {wide.add_frame(stamp, {far});}
+  moved.camera_position = {0., -12., .25};
+  moved.projection = warehouse_search::legacy_projection(moved, 320, 240);
+  wide.add_frame(5, {moved});
+  EXPECT_TRUE(wide.is_confirmed(wide.all().front()));
+}
+
 TEST(Confirmation, RotatedMapBoundsKeepOutsideTrackTentative)
 {
   TrackStore tracker(.6, warehouse_search::TrackingOptions{});
